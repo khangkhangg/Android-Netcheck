@@ -74,8 +74,8 @@ interface Store {
     suspend fun setRuleEnabled(id: Long, enabled: Boolean)
     suspend fun deleteRule(id: Long)
     suspend fun addAlert(severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long? = null)
-    /** Scanner results, merged into [apps]. */
-    suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>)
+    /** Scanner results, merged into [apps]. [first] is true when there is no earlier scan to compare access with. */
+    suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>, first: Boolean)
     suspend fun clearHistory()
     suspend fun exportCsv(context: Context): Uri
 }

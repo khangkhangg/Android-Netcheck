@@ -34,6 +34,9 @@ Netcheck can connect to your Tailscale network, so you can reach your own device
 
 - Compares installed apps with public lists of spyware, stalkerware and malware.
 - Points out risky signs, such as an app that can read your screen, has no icon or did not come from a known app store.
+- Adds all warning signs of an app to a risk score from 0 to 100. High risk starts at 65.
+- Points out apps that upload a lot while the screen is off, or contact a server at regular times.
+- Alerts you when an app gets access to your screen, your notifications or phone controls.
 - Shows the trackers inside an app and the permissions it has.
 
 ### Calls
@@ -57,7 +60,7 @@ Netcheck prepares a report, and you send it yourself.
 - Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. WireGuard and Tailscale are built in for this reason.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
 - It does not show traffic inside your home network, such as to a printer.
-- A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list.
+- A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list. The risk score can also flag a safe app, because backup and remote control apps behave in similar ways.
 - Ads that come from the same server as the content still show, such as in YouTube, and websites can show an empty box where an ad was. Blocking ads can also break some apps.
 - Spam lists cover only the US, Germany, Turkey and Chile. There is none for Vietnam, because no open list was found.
 - Callers can fake the number you see. Netcheck cannot check calls that hide their number.

@@ -10,8 +10,11 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
@@ -58,6 +61,7 @@ import org.netcheck.app.lists.SPYWARE_MVT
 private const val TAG = "Scanner"
 private const val DAY = 24 * 60 * 60 * 1000L
 private const val SAVE_EVERY = 20
+private const val ADMINS_EVERY = 300_000L
 private val STORES = setOf(
     "com.android.vending", "com.amazon.venezia", "org.fdroid.fdroid", "com.aurora.store",
     "com.sec.android.app.samsungapps", "com.huawei.appmarket", "com.xiaomi.mipicks", "com.lge.lgworld",
@@ -85,6 +89,24 @@ class ScannerImpl : Scanner {
                 requests.trySend(Unit)
             }
         }, changes, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val access = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                requests.trySend(Unit)
+            }
+        }
+        listOf(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "enabled_notification_listeners").forEach {
+            context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(it), false, access)
+        }
+        // Android does not announce new device administrators.
+        scope.launch {
+            var known = admins(context)
+            while (true) {
+                delay(ADMINS_EVERY)
+                val now = admins(context)
+                if (now != known) requests.trySend(Unit)
+                known = now
+            }
+        }
         WorkManager.getInstance(this.context).enqueueUniquePeriodicWork("scan", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<ScanWorker>(1, TimeUnit.DAYS).setInitialDelay(1, TimeUnit.DAYS).build())
 
@@ -190,7 +212,7 @@ class ScannerImpl : Scanner {
         }
         if (unsaved > 0) writeJson(cacheFile, cacheToJson(cache))
 
-        Graph.store.setScanReasons(reasons)
+        Graph.store.setScanReasons(reasons, first = previous == null)
         val known = previous?.found.orEmpty().flatMap { app -> app.reasons.map { app.pkg to it.kind } }.toSet()
         for ((pkg, list) in reasons) for (reason in list) {
             if (!reason.isListMatch || (pkg to reason.kind) in known) continue
@@ -260,6 +282,9 @@ internal fun checks(reasons: Map<String, List<RiskReason>>, listsLoaded: Boolean
     )
 }
 
+private fun admins(context: Context) = context.getSystemService(DevicePolicyManager::class.java)
+    ?.activeAdmins.orEmpty().map { it.packageName }.toSet()
+
 internal class SpecialAccess(context: Context) {
     val launchers = context.packageManager
         .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
@@ -267,8 +292,7 @@ internal class SpecialAccess(context: Context) {
     val screenReaders = context.getSystemService(AccessibilityManager::class.java)
         .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
         .map { it.resolveInfo.serviceInfo.packageName }.toSet()
-    val admins = context.getSystemService(DevicePolicyManager::class.java)
-        ?.activeAdmins.orEmpty().map { it.packageName }.toSet()
+    val admins = admins(context)
     val notificationReaders: Set<String> = NotificationManagerCompat.getEnabledListenerPackages(context)
     val phoneApps = setOfNotNull(
         Telephony.Sms.getDefaultSmsPackage(context),

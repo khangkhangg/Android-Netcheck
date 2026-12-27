@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.os.PowerManager
 import android.text.format.Formatter
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -47,11 +48,13 @@ import org.netcheck.app.core.ConnStatus
 import org.netcheck.app.core.CountryUse
 import org.netcheck.app.core.Decision
 import org.netcheck.app.core.Graph
+import org.netcheck.app.core.Risk
 import org.netcheck.app.core.RiskReason
 import org.netcheck.app.core.RuleKind
 import org.netcheck.app.core.Severity
 import org.netcheck.app.core.Store
 import org.netcheck.app.core.Totals
+import org.netcheck.app.scan.isListMatch
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -65,6 +68,10 @@ private const val CHANNEL = "alerts"
 
 /** Late packets can still belong to a connection this long after it closed. */
 private const val LINGER = 10_000L
+
+/** How long after the screen turns off an upload counts as unseen, because the user may have started it. */
+private const val SCREEN_GRACE = 60_000L
+private const val BEHAVIOR_EVERY = 300_000L
 
 /** Apps retry a blocked server many times a second, which counts as one attempt for this long. */
 private const val RETRY = 60_000L
@@ -85,6 +92,7 @@ class StoreImpl(private val context: Context) : Store {
     internal val config = MutableStateFlow(db.config())
     internal val index = MutableStateFlow<Index?>(null)
     private val scan = MutableStateFlow<Map<String, List<RiskReason>>>(emptyMap())
+    private val behavior = MutableStateFlow<Reasons>(emptyMap())
     private val traffic = MutableStateFlow(0)
     private val alertChanges = MutableStateFlow(0)
 
@@ -97,6 +105,8 @@ class StoreImpl(private val context: Context) : Store {
     private var newAlerts = false
     private var slot = Slot()
     private var trimmed = 0L
+    private var behaviorChecked = 0L
+    private var screenOffSince: Long? = null
     private var watchingEngine = false
 
     private data class Attempt(val uid: Int, val daddr: String, val dport: Int)
@@ -112,6 +122,8 @@ class StoreImpl(private val context: Context) : Store {
         var ended: Long? = null
         var sent = 0L
         var received = 0L
+        var sentOff = 0L
+        var receivedOff = 0L
         var encrypted: Boolean? = null
         var preview: String? = null
         var touched = time
@@ -147,6 +159,14 @@ class StoreImpl(private val context: Context) : Store {
             }
         }
         context.registerReceiver(receiver, filter)
+        if (!context.getSystemService(PowerManager::class.java).isInteractive) screenOffSince = System.currentTimeMillis()
+        val screen = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                val off = if (intent.action == Intent.ACTION_SCREEN_OFF) System.currentTimeMillis() else null
+                enqueue { screenOffSince = off }
+            }
+        }
+        context.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
         scope.launch(writer) {
             db.writableDatabase.execSQL("UPDATE conn SET status='CLOSED', ended=COALESCE(ended, time) WHERE status='OPEN'")
             scan.value = db.query("SELECT pkg, kind, title, detail FROM scan") {
@@ -154,6 +174,8 @@ class StoreImpl(private val context: Context) : Store {
             }.groupBy({ it.first }, { it.second })
             trim()
             index.value = loadIndex(context)
+            checkBehavior(System.currentTimeMillis())
+            postNotifications()
             for (work in queue) {
                 delay(1000)
                 flush(work)
@@ -211,6 +233,10 @@ class StoreImpl(private val context: Context) : Store {
         it.received += moreReceived
         slot.sent += moreSent
         slot.received += moreReceived
+        if (screenOffSince.let { off -> off != null && System.currentTimeMillis() - off > SCREEN_GRACE } && !isLocal(key.daddr)) {
+            it.sentOff += moreSent
+            it.receivedOff += moreReceived
+        }
         if (it.notFree) slot.flagged += moreSent + moreReceived
         if (closed) close(it, System.currentTimeMillis())
     }
@@ -275,6 +301,7 @@ class StoreImpl(private val context: Context) : Store {
             live.values.removeIf { it.status != ConnStatus.OPEN && now - it.touched > LINGER }
             attempts.values.removeIf { now - it > RETRY }
             if (now - trimmed > DAY) trim()
+            if (now - behaviorChecked > BEHAVIOR_EVERY) checkBehavior(now)
         } catch (e: SQLException) {
             Log.e("Netcheck", "Could not save connections", e)
             live.clear()
@@ -291,6 +318,7 @@ class StoreImpl(private val context: Context) : Store {
         val values = contentValuesOf(
             "host" to c.host, "tracker" to c.tracker, "ended" to c.ended, "sent" to c.sent, "received" to c.received,
             "status" to c.status.name, "reason" to c.reason, "encrypted" to c.encrypted, "preview" to c.preview,
+            "sent_off" to c.sentOff, "received_off" to c.receivedOff,
         )
         if (c.id != 0L) {
             sql.update("conn", values, "id=?", arrayOf(c.id.toString()))
@@ -328,6 +356,54 @@ class StoreImpl(private val context: Context) : Store {
             // Without a day of history every country would be new.
             alert(Severity.WATCH, RiskReason.Kind.COUNTRY, "${c.app} reached a new country", "$name, first time", c.pkg, c.id)
         }
+    }
+
+    private fun checkBehavior(now: Long) {
+        behaviorChecked = now
+        val unseen = db.query(
+            """SELECT pkg, SUM(sent_off), SUM(received_off) FROM conn
+               WHERE sent_off + received_off > 0 GROUP BY pkg, time / $DAY""",
+        ) { Unseen(it.getString(0), it.getLong(1), it.getLong(2)) }
+        // Name lookups and clock sync repeat in every app.
+        val contacts = db.query(
+            """SELECT pkg, COALESCE(host, daddr), host IS NOT NULL, GROUP_CONCAT(time), MIN(daddr) FROM conn
+               WHERE time>? AND status<>'BLOCKED' AND dport NOT IN (53, 123, 853)
+               GROUP BY pkg, COALESCE(host, daddr) HAVING COUNT(*) BETWEEN 10 AND 5000""",
+            now - DAY,
+        ) { c ->
+            Contacts(c.getString(0), c.getString(1), c.getInt(2) != 0, c.getString(3).split(',').map { it.toLong() })
+                .takeIf { !isLocal(c.getString(4)) }
+        }.filterNotNull()
+        val found = behaviorReasons(unseen, contacts, scan.value) { Formatter.formatShortFileSize(context, it) }
+            .filterKeys { index.value?.byPkg?.get(it)?.system == false }
+        val before = merge(scan.value, behavior.value)
+        behavior.value = found
+        warn(before, merge(scan.value, found))
+    }
+
+    /** Warns about new behavior, and about apps whose signs together have become a high risk. */
+    private fun warn(before: Reasons, after: Reasons) = after.forEach { (pkg, all) ->
+        if (config.value.apps[pkg]?.kept == true) return@forEach
+        val name = index.value?.byPkg?.get(pkg)?.name ?: return@forEach
+        // The app list counts trackers in its own way.
+        val reasons = all.filter { it.kind != RiskReason.Kind.TRACKER }
+        val old = before[pkg].orEmpty().filter { it.kind != RiskReason.Kind.TRACKER }
+        reasons.filter { it.kind == RiskReason.Kind.TRAFFIC && old.none { o -> o.title == it.title } }.forEach {
+            alertOnce(Severity.WATCH, it.kind, "$name ${it.title.replaceFirstChar(Char::lowercase)}", it.detail, pkg)
+        }
+        // List matches have their own alert.
+        val isHigh = riskOf(reasons) == Risk.HIGH && riskOf(old) != Risk.HIGH && reasons.none { it.isListMatch }
+        if (isHigh) {
+            alertOnce(
+                Severity.HIGH, reasons.maxBy { it.kind.points }.kind, "$name has several warning signs",
+                reasons.joinToString(". ") { it.title }, pkg,
+            )
+        }
+    }
+
+    /** [alert] repeats each day. This one stays quiet as long as the first alert is kept. */
+    private fun alertOnce(severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String) {
+        if (!db.exists("SELECT 1 FROM alert WHERE title=? AND pkg=? LIMIT 1", title, pkg)) alert(severity, kind, title, detail, pkg, null)
     }
 
     private fun saveSlot(sql: SQLiteDatabase, id: Long) {
@@ -467,7 +543,7 @@ class StoreImpl(private val context: Context) : Store {
     }.shared()
 
     override val apps = combine(
-        uses, config, scan, index.filterNotNull(), Graph.settings.state.map { it.adBlocking }.distinctUntilChanged(),
+        uses, config, combine(scan, behavior, ::merge), index.filterNotNull(), Graph.settings.state.map { it.adBlocking }.distinctUntilChanged(),
     ) { uses, config, scan, index, adBlocking ->
         buildApps(
             uses, config, adBlocking, scan, index, { storedApp(it) }, { Graph.lists.isNotFree(it) }, { Graph.lists.countryName(it) },
@@ -644,8 +720,9 @@ class StoreImpl(private val context: Context) : Store {
         }
     }
 
-    override suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>) {
+    override suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>, first: Boolean) {
         withContext(writer) {
+            val old = scan.value
             db.writableDatabase.transaction {
                 delete("scan", null, null)
                 reasons.forEach { (pkg, list) ->
@@ -655,6 +732,20 @@ class StoreImpl(private val context: Context) : Store {
                 }
             }
             scan.value = reasons.filterValues { it.isNotEmpty() }
+            if (!first) reasons.forEach { (pkg, list) -> alertNewAccess(pkg, list.filter { it.isAccess } - old[pkg].orEmpty().toSet()) }
+            warn(merge(old, behavior.value), merge(scan.value, behavior.value))
+            postNotifications()
+        }
+    }
+
+    private fun alertNewAccess(pkg: String, access: List<RiskReason>) {
+        val name = index.value?.byPkg?.get(pkg)?.name ?: loadApp(context, pkg)?.name ?: return
+        access.forEach {
+            alert(
+                Severity.WATCH, it.kind, "$name ${it.title.replaceFirst("Can ", "can now ")}",
+                "If you did not allow this, turn it off in Android settings.", pkg, null,
+                Graph.settings.state.value.notifyHighRisk,
+            )
         }
     }
 
@@ -664,6 +755,7 @@ class StoreImpl(private val context: Context) : Store {
             live.clear()
             attempts.clear()
             seen.clear()
+            behavior.value = emptyMap()
             db.writableDatabase.transaction {
                 delete("conn", null, null)
                 delete("slot", null, null)

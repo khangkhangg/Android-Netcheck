@@ -78,7 +78,7 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
 
         val attention = remember(apps) {
             apps.filter { it.risk != Risk.NONE && !it.kept }
-                .sortedWith(compareByDescending<AppInfo> { it.risk }.thenByDescending { it.reasons.size }).take(3)
+                .sortedWith(compareByDescending { it.score }).take(3)
         }
         if (attention.isNotEmpty() || alerts.isNotEmpty()) {
             Section(

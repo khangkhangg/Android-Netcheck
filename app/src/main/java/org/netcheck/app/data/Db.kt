@@ -29,7 +29,7 @@ internal data class Config(val rules: List<Rule>, val apps: Map<String, AppChoic
     val blockedApps = rules.filter { it.enabled && it.kind == RuleKind.APP }.map { it.value }.toSet()
 }
 
-internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 3) {
+internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 4) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -40,7 +40,7 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
                 time INTEGER NOT NULL, ended INTEGER, protocol INTEGER NOT NULL, sport INTEGER NOT NULL, daddr TEXT NOT NULL,
                 dport INTEGER NOT NULL, host TEXT, country TEXT NOT NULL, owner TEXT, sent INTEGER NOT NULL, received INTEGER NOT NULL,
                 status TEXT NOT NULL, encrypted INTEGER, tracker TEXT, reason TEXT, preview TEXT, not_free INTEGER NOT NULL,
-                asked_by TEXT)""",
+                asked_by TEXT, sent_off INTEGER NOT NULL DEFAULT 0, received_off INTEGER NOT NULL DEFAULT 0)""",
             "CREATE INDEX conn_time ON conn(time)",
             "CREATE INDEX conn_pkg ON conn(pkg, time)",
             "CREATE INDEX conn_status ON conn(status, time)",
@@ -63,6 +63,10 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE conn ADD COLUMN sent_off INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE conn ADD COLUMN received_off INTEGER NOT NULL DEFAULT 0")
+        }
         if (oldVersion < 3) db.execSQL("ALTER TABLE conn ADD COLUMN asked_by TEXT")
         if (oldVersion >= 2) return
         db.execSQL("ALTER TABLE app ADD COLUMN ads_allowed INTEGER NOT NULL DEFAULT 0")

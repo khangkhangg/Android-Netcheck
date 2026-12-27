@@ -141,7 +141,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
             }
             item {
                 Section("Notify me about")
-                SwitchLine("High risk activity", prefs.notifyHighRisk) { on -> Graph.settings.update { it.copy(notifyHighRisk = on) } }
+                SwitchLine("High risks and new access", prefs.notifyHighRisk) { on -> Graph.settings.update { it.copy(notifyHighRisk = on) } }
                 SwitchLine("New countries", prefs.notifyCountries) { on -> Graph.settings.update { it.copy(notifyCountries = on) } }
                 SwitchLine("Newly installed apps", prefs.notifyNewApps) { on -> Graph.settings.update { it.copy(notifyNewApps = on) } }
             }

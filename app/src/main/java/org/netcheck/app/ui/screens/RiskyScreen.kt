@@ -98,6 +98,7 @@ private fun RiskyApp(app: AppInfo) {
             AppIcon(app.pkg, app.name, flagged = true)
             Column(Modifier.weight(1f)) {
                 Text(app.name, color = Net.c.text, style = Net.body)
+                Text("Risk score ${app.score} of 100", color = Net.c.mute, style = Net.small)
                 if (app.system) Text("Cannot be removed", color = Net.c.mute, style = Net.small)
             }
         }

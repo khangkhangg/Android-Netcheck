@@ -38,7 +38,7 @@ import org.netcheck.app.ui.SearchField
 import org.netcheck.app.ui.theme.Net
 
 private enum class AppSort(val label: String, val order: Comparator<AppInfo>) {
-    RISK("Riskiest first", compareByDescending<AppInfo> { it.risk }.thenByDescending { it.reasons.size }.thenBy { it.name.lowercase() }),
+    RISK("Riskiest first", compareByDescending<AppInfo> { it.score }.thenBy { it.name.lowercase() }),
     DATA("Most data", compareByDescending<AppInfo> { it.sent + it.received }.thenBy { it.name.lowercase() }),
     NAME("Name", compareBy<AppInfo> { it.name.lowercase() }),
 }

@@ -47,6 +47,7 @@ import org.netcheck.app.core.AppInfo
 import org.netcheck.app.core.Conn
 import org.netcheck.app.core.ConnFilter
 import org.netcheck.app.core.Graph
+import org.netcheck.app.core.HIGH_SCORE
 import org.netcheck.app.core.Risk
 import org.netcheck.app.core.RiskReason
 import org.netcheck.app.ui.AppIcon
@@ -169,6 +170,7 @@ private fun Header(app: AppInfo) {
         Column(Modifier.weight(1f)) {
             Text(app.name, color = Net.c.text, style = Net.title)
             Text(app.pkg, color = Net.c.mute, style = Net.small)
+            if (app.score > 0) Text("Risk score ${app.score} of 100. High risk starts at $HIGH_SCORE.", color = Net.c.text, style = Net.small)
         }
         RiskTag(app.risk)
     }

@@ -6,9 +6,11 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import org.netcheck.app.core.AdBlocking
 import org.netcheck.app.core.AppInfo
+import org.netcheck.app.core.HIGH_SCORE
 import org.netcheck.app.core.Risk
 import org.netcheck.app.core.RiskReason
 import org.netcheck.app.core.RiskReason.Kind
+import org.netcheck.app.core.scoreOf
 
 internal const val SYSTEM_PKG = "android"
 internal const val UNKNOWN_PKG = "unknown"
@@ -117,7 +119,7 @@ internal fun trafficReasons(
 }
 
 internal fun riskOf(reasons: List<RiskReason>) = when {
-    reasons.any { it.kind == Kind.SPYWARE || it.kind == Kind.MALWARE || it.kind == Kind.COUNTRY } -> Risk.HIGH
+    scoreOf(reasons) >= HIGH_SCORE -> Risk.HIGH
     reasons.isNotEmpty() -> Risk.WATCH
     else -> Risk.NONE
 }

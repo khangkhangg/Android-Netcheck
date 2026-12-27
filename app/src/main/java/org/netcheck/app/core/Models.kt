@@ -28,10 +28,22 @@ data class AppInfo(
     val countries: List<String>, val trackers: List<String>, val sent: Long, val received: Long, val connections: Int,
     val unencrypted: Int, val blocked: Boolean, val kept: Boolean, val wifi: Boolean, val mobile: Boolean, val blockTrackers: Boolean,
     val installed: Boolean = true,
-)
-data class RiskReason(val kind: Kind, val title: String, val detail: String) {
-    enum class Kind { SPYWARE, MALWARE, COUNTRY, UNENCRYPTED, TRACKER, PERMISSION, HIDDEN, SIDELOADED, SCREEN_READER, DEVICE_ADMIN, ADWARE }
+) {
+    val score get() = scoreOf(reasons)
 }
+data class RiskReason(val kind: Kind, val title: String, val detail: String) {
+    /** [points] add up to the risk score of an app. TRAFFIC is suspicious timing, not the size or the place. */
+    enum class Kind(val points: Int) {
+        SPYWARE(100), MALWARE(100), COUNTRY(HIGH_SCORE), UNENCRYPTED(5), TRACKER(5), PERMISSION(10), HIDDEN(25),
+        SIDELOADED(20), SCREEN_READER(25), DEVICE_ADMIN(15), ADWARE(5), TRAFFIC(20),
+    }
+}
+
+const val HIGH_SCORE = 65
+
+/** 0 to 100. More countries do not add points, because the first one is a high risk already. */
+fun scoreOf(reasons: List<RiskReason>) =
+    reasons.distinctBy { if (it.kind == RiskReason.Kind.COUNTRY) it.kind else it }.sumOf { it.kind.points }.coerceAtMost(100)
 
 data class CountryUse(val code: String, val name: String, val notFree: Boolean, val allowed: Boolean, val apps: Int, val connections: Int, val bytes: Long)
 
