@@ -81,6 +81,8 @@ import org.netcheck.app.ui.screens.ScanScreen
 import org.netcheck.app.ui.screens.SettingsScreen
 import org.netcheck.app.ui.screens.TailscaleScreen
 import org.netcheck.app.ui.screens.VpnScreen
+import org.netcheck.app.ui.screens.WatchScreen
+import org.netcheck.app.ui.screens.WatchedScreen
 import org.netcheck.app.ui.screens.counted
 import org.netcheck.app.ui.screens.tabRoutes
 import org.netcheck.app.ui.theme.Net
@@ -171,6 +173,8 @@ private fun Screens(nav: NavHostController, onMenu: () -> Unit, onTab: (Int) -> 
             ConnectionScreen(nav, it.arguments!!.getLong("id"))
         }
         composable("${Route.APP}/{pkg}") { AppScreen(nav, it.arguments!!.getString("pkg")!!) }
+        composable(Route.WATCH) { WatchScreen(nav) }
+        composable("${Route.WATCH}/{pkg}") { WatchedScreen(nav, it.arguments!!.getString("pkg")!!) }
         composable(Route.ALERTS) { AlertsScreen(nav, onMenu) }
         composable(Route.RISKY) { RiskyScreen(nav, onMenu) }
         composable(Route.SCAN) { ScanScreen(nav, onMenu) }
@@ -192,6 +196,7 @@ private fun Menu(current: String?, onOpen: (String) -> Unit) {
     val alerts by Graph.store.alerts.collectAsStateWithLifecycle(emptyList())
     val apps by Graph.store.apps.collectAsStateWithLifecycle(emptyList())
     val report by Graph.scanner.report.collectAsStateWithLifecycle()
+    val watched by Graph.store.watched.collectAsStateWithLifecycle(emptyList())
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Column(Modifier.padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 16.dp)) {
@@ -207,6 +212,7 @@ private fun Menu(current: String?, onOpen: (String) -> Unit) {
         item(Route.STATUS, "Status", Icons.Home, 0)
         item(Route.ALERTS, "Alerts", Icons.Alert, alerts.size)
         item(Route.RISKY, "High risk apps", Icons.Trash, apps.count { it.risk == Risk.HIGH && !it.kept })
+        item(Route.WATCH, "Watch list", Icons.Eye, watched.count { it.unusual.isNotEmpty() })
         val spyware = report?.checks.orEmpty().filter { it.kind == RiskReason.Kind.SPYWARE }.sumOf { it.matches.size }
         item(Route.SCAN, "Spyware scan", Icons.Search, spyware)
         item(Route.CALLS, "Calls", Icons.Phone, 0)

@@ -18,5 +18,6 @@ object Route {
     const val VPN = "vpn"
     const val TAILSCALE = "tailscale"
     const val CONNECTION = "connection" // connection/{id}
+    const val WATCH = "watch" // watch/{pkg} for one app
     const val APP = "app" // app/{pkg}
 }

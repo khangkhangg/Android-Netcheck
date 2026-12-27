@@ -56,8 +56,11 @@ import org.netcheck.app.core.RuleKind
 import org.netcheck.app.core.Severity
 import org.netcheck.app.core.Store
 import org.netcheck.app.core.Totals
+import org.netcheck.app.core.WatchItem
 import org.netcheck.app.core.answerKey
+import org.netcheck.app.scan.PRIVATE_DATA
 import org.netcheck.app.scan.STORES
+import org.netcheck.app.scan.granted
 import org.netcheck.app.scan.installer
 import org.netcheck.app.scan.isListMatch
 import java.io.File
@@ -117,6 +120,8 @@ class StoreImpl(private val context: Context) : Store {
     private var newRules = false
     /** New apps without internet that wait for their first scan, with their alert. */
     private val held = HashMap<String, Long>()
+    private val expected = HashMap<String, Pair<Boolean, Long>>()
+    private val watchList = WatchList(db)
     private var slot = Slot()
     private var trimmed = 0L
     private var behaviorChecked = 0L
@@ -408,6 +413,7 @@ class StoreImpl(private val context: Context) : Store {
     }
 
     private fun checkBehavior(now: Long) {
+        checkWatched(now, if (behaviorChecked == 0L) now - DAY else behaviorChecked - 2 * BEHAVIOR_EVERY)
         behaviorChecked = now
         val unseen = db.query(
             """SELECT pkg, SUM(sent_off), SUM(received_off) FROM conn
@@ -429,6 +435,80 @@ class StoreImpl(private val context: Context) : Store {
         behavior.value = found
         findInstallers()
         warn(before, merge(scan.value, found))
+    }
+
+    private fun checkWatched(now: Long, since: Long) {
+        val apps = index.value?.byPkg ?: return
+        watchList.forget { it in apps }
+        val watched = watchList.all { apps[it]?.name }
+        if (watched.isEmpty()) return
+        val notify = Graph.settings.state.value.notifyHighRisk
+        watched.forEach { app ->
+            val found = watchList.check(
+                app.pkg, since, now, appState(app.pkg, now), { Formatter.formatShortFileSize(context, it) }, ::judge,
+            )
+            // New access to the screen, notifications or phone controls has its own alert for every app.
+            val (risky, checked) = found.filterNot { it.kind == WatchItem.Kind.ACCESS && it.note.isEmpty() }
+                .partition { it.state == WatchItem.State.RISKY }
+            if (risky.isNotEmpty()) alert(
+                Severity.WATCH, RiskReason.Kind.TRAFFIC, "${app.name} did something unusual", watchText(risky),
+                app.pkg, null, notify, repeats = true,
+            )
+            if (checked.isNotEmpty()) alert(
+                Severity.WATCH, RiskReason.Kind.TRAFFIC, "${app.name} has new activity", watchText(checked), app.pkg, null, notify,
+            )
+        }
+        watchList.ended(now).forEach { pkg ->
+            val app = watched.first { it.pkg == pkg }
+            alert(
+                Severity.WATCH, RiskReason.Kind.TRAFFIC, "The watch time of ${app.name} is over",
+                "${app.unusual.size} unusual. Open the Watch list to keep watching, trust or uninstall it", pkg, null, notify,
+            )
+        }
+        val last = Graph.settings.state.value.watchSummary
+        if (now - last < WEEK) return
+        Graph.settings.update { it.copy(watchSummary = now) }
+        if (last == 0L) return
+        val names = watched.filter { app -> app.unusual.any { it.time > now - WEEK } }.map { it.name }
+        alert(
+            Severity.WATCH, RiskReason.Kind.TRAFFIC, "Your watch list this week",
+            "Apps watched: ${watched.size}. " + if (names.isEmpty()) "Nothing unusual" else "Unusual: ${names.joinToString()}",
+            null, null, notify,
+        )
+    }
+
+    private fun watchText(items: List<WatchItem>) = items.take(3).joinToString("\n") {
+        if (it.kind == WatchItem.Kind.DATA) it.note else "${it.value}. ${it.note}"
+    } + if (items.size > 3) "\nand ${items.size - 3} more in the Watch list" else ""
+
+    /** What Netcheck knows about a server that is new for a watched app. */
+    private fun judge(c: Contact): Pair<WatchItem.State, String> {
+        val lists = Graph.lists
+        val place = if (c.country == UNKNOWN_COUNTRY) "" else " in ${lists.countryName(c.country)}"
+        val bad = lists.badServer(c.host ?: c.ip)
+        return when {
+            bad != null -> WatchItem.State.RISKY to "$bad$place"
+            lists.riskyAddress(c.ip) -> WatchItem.State.RISKY to "Its address is on the HaGeZi threat list$place"
+            c.country != UNKNOWN_COUNTRY && lists.isNotFree(c.country) -> WatchItem.State.RISKY to "A server$place, which is rated not free"
+            c.host?.let(lists::tracker) != null -> WatchItem.State.CHECKED to "Ads or tracking$place, on no threat list"
+            else -> WatchItem.State.CHECKED to "A server$place, on no threat list"
+        }
+    }
+
+    private fun appState(pkg: String, now: Long): List<WatchItem> {
+        val pm = context.packageManager
+        val info = try {
+            pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return emptyList()
+        }
+        val source = installer(pm, pkg)?.let { loadApp(context, it)?.name ?: it } ?: "an unknown source"
+        return granted(info).mapNotNull(PRIVATE_DATA::get).distinct().map {
+            WatchItem(WatchItem.Kind.ACCESS, "Can use your $it", now, WatchItem.State.RISKY, "Turn it off in Android settings if you did not allow it")
+        } + scan.value[pkg].orEmpty().filter { it.isAccess }.map {
+            WatchItem(WatchItem.Kind.ACCESS, it.title, now, WatchItem.State.RISKY, "")
+        } + WatchItem(WatchItem.Kind.SOURCE, "Installed by $source", now, WatchItem.State.RISKY, "Its last update came from somewhere else") +
+            WatchItem(WatchItem.Kind.VERSION, "Version ${info.versionName}", info.lastUpdateTime, WatchItem.State.NORMAL, "")
     }
 
     /** Warns about new behavior, and about apps whose signs together have become a high risk. */
@@ -513,10 +593,15 @@ class StoreImpl(private val context: Context) : Store {
         .takeIf { it.size in 1..3 }?.joinToString(" or ")
 
     private fun appInstalled(pkg: String) {
-        val name = loadApp(context, pkg)?.name ?: return
+        val app = loadApp(context, pkg) ?: return
+        val name = app.name
         val prefs = Graph.settings.state.value
         val outside = installer(context.packageManager, pkg) !in STORES
-        val hold = prefs.blockNewApps || prefs.holdSideloaded && outside
+        val now = System.currentTimeMillis()
+        // The user may cancel an installation, so a choice counts for a short time.
+        val internet = expected.remove(pkg)?.takeIf { now - it.second < 10 * MINUTE }?.first
+        val hold = if (internet != null) !internet else prefs.blockNewApps || prefs.holdSideloaded && outside
+        if (prefs.watchNewApps && !app.system) watchList.start(pkg, 1, now)
         if (hold) {
             putRule(RuleKind.APP, pkg, name)
             config.value = db.config()
@@ -645,6 +730,10 @@ class StoreImpl(private val context: Context) : Store {
 
     override val rules = config.map { it.rules }.distinctUntilChanged()
 
+    override val watched = combine(watchList.changes, index.filterNotNull()) { _, index ->
+        watchList.all { index.byPkg[it]?.name }
+    }.shared()
+
     override fun connections(query: String, filter: ConnFilter, pkg: String?, limit: Int): Flow<List<Conn>> {
         val where = ArrayList<String>()
         val args = ArrayList<Any>()
@@ -758,6 +847,18 @@ class StoreImpl(private val context: Context) : Store {
         withContext(writer) { findInstallers() }
     }
 
+    override suspend fun watch(pkg: String, months: Int?) = withContext(writer) {
+        val now = System.currentTimeMillis()
+        if (months == null) watchList.trust(pkg) else watchList.start(pkg, months, now)
+        if (months != null) checkWatched(now, now - DAY)
+    }
+
+    override suspend fun markNormal(pkg: String) = withContext(writer) { watchList.markNormal(pkg) }
+
+    override suspend fun expectInstall(pkg: String, internet: Boolean) = withContext(writer) {
+        expected[pkg] = internet to System.currentTimeMillis()
+    }
+
     override suspend fun answer(alertId: Long, allow: Boolean) {
         val alert = db.query("SELECT $ALERT_COLUMNS FROM alert WHERE id=?", alertId) { it.toAlert() }.firstOrNull() ?: return
         val server = alert.ask ?: return
@@ -821,7 +922,11 @@ class StoreImpl(private val context: Context) : Store {
             scan.value = reasons.filterValues { it.isNotEmpty() }
             blockMalware(old)
             reportHeld()
-            if (!first) reasons.forEach { (pkg, list) -> alertNewAccess(pkg, list.filter { it.isAccess } - old[pkg].orEmpty().toSet()) }
+            if (!first) reasons.forEach { (pkg, list) ->
+                val access = list.filter { it.isAccess } - old[pkg].orEmpty().toSet()
+                alertNewAccess(pkg, access)
+                if (access.isNotEmpty() && watchList.isTrusted(pkg)) watchList.start(pkg, 1, System.currentTimeMillis())
+            }
             warn(merge(old, behavior.value), merge(scan.value, behavior.value))
             postNotifications()
         }
@@ -873,6 +978,7 @@ class StoreImpl(private val context: Context) : Store {
                 delete("slot", null, null)
                 delete("alert", null, null)
             }
+            watchList.clear()
             // Shared copies hold the same records. A running recording is still being written.
             File(context.cacheDir, "export").listFiles()
                 ?.filter { it.extension == "csv" || !Graph.engine.recordingPcap.value }?.forEach { it.delete() }

@@ -127,7 +127,7 @@ object Vpn {
     }
 
     /** Netcheck's own traffic stays out of the VPN, so this works before it connects. */
-    private fun resolve(host: String): String? = try {
+    internal fun resolve(host: String): String? = try {
         InetAddress.getAllByName(host).let { all -> all.firstOrNull { it is Inet4Address } ?: all.first() }.hostAddress
     } catch (_: UnknownHostException) {
         null

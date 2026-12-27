@@ -65,13 +65,15 @@ fun VpnScreen(nav: NavController) {
     val state by Vpn.state.collectAsStateWithLifecycle()
     val names by Vpn.names.collectAsStateWithLifecycle()
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Vpn.refresh(context) } }
 
     fun add(name: String, read: () -> String) {
         scope.launch {
             val message = withContext(Dispatchers.IO) {
                 try {
-                    "Added \"${Vpn.add(context, name, read())}\". Turn it on to use it."
+                    open = Vpn.add(context, name, read())
+                    null
                 } catch (e: BadSetup) {
                     e.message
                 } catch (_: IOException) {
@@ -80,7 +82,7 @@ fun VpnScreen(nav: NavController) {
                     "Android does not let Netcheck read this file."
                 }
             }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            if (message != null) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -108,6 +110,8 @@ fun VpnScreen(nav: NavController) {
         )
     }
 
+    open?.let { return VpnInfo(it) { open = null } }
+
     Column(Modifier.fillMaxSize().background(Net.c.bg).navigationBarsPadding()) {
         TopBar("VPN", true, { nav.popBackStack() })
         LazyColumn {
@@ -119,10 +123,9 @@ fun VpnScreen(nav: NavController) {
             items(names, key = { it }) { name ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        SwitchLine(name, prefs.vpn == name, vpnState(prefs.vpn == name, running, state)) { on ->
-                            Graph.settings.update { it.copy(vpn = if (on) name else "", tailscale = !on && it.tailscale) }
-                        }
+                        SwitchLine(name, prefs.vpn == name, vpnState(prefs.vpn == name, running, state)) { on -> useVpn(name, on) }
                     }
+                    IconAction(Icons.Chevron, "Details and location of $name") { open = name }
                     IconAction(Icons.Trash, "Delete $name") { deleting = name }
                 }
             }

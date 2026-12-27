@@ -89,6 +89,7 @@ private fun Details(nav: NavController, app: AppInfo) {
     val conns by remember(app.pkg) { Graph.store.connections("", ConnFilter.ALL, app.pkg, CONNECTION_LIMIT) }
         .collectAsStateWithLifecycle(emptyList())
     val servers = remember(conns) { conns.toServers() }
+    val watched by Graph.store.watched.collectAsStateWithLifecycle(emptyList())
     var allServers by rememberSaveable { mutableStateOf(false) }
     var showPermissions by rememberSaveable { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
@@ -111,6 +112,11 @@ private fun Details(nav: NavController, app: AppInfo) {
             }
             SwitchLine("Mobile data", app.onMobile, left = { Icon(Icons.Mobile, null, tint = Net.c.mute) }) {
                 scope.launch { Graph.store.setAppNetwork(app.pkg, app.onWifi, it) }
+            }
+        }
+        if (app.installed && app.uid >= 0) item {
+            MoreLine("Watch list", watched.find { it.pkg == app.pkg }?.let { watchState(it) } ?: "Not watched") {
+                nav.navigate("${Route.WATCH}/${Uri.encode(app.pkg)}")
             }
         }
         permissions?.let { p ->

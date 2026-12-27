@@ -65,6 +65,7 @@ interface Store {
     val countries: Flow<List<CountryUse>>
     val alerts: Flow<List<Alert>>
     val rules: Flow<List<Rule>>
+    val watched: Flow<List<Watched>>
     fun connections(query: String, filter: ConnFilter, pkg: String? = null, limit: Int = 500): Flow<List<Conn>>
     fun connection(id: Long): Flow<Conn?>
     suspend fun clues(conn: Conn): Clues
@@ -74,6 +75,12 @@ interface Store {
     /** Blocks or allows the ads and trackers of one app. When ad blocking is off, it turns on for this app only. */
     suspend fun setBlockTrackers(pkg: String, block: Boolean)
     suspend fun setKept(pkg: String, kept: Boolean)
+    /** Null takes the app off the list, because the user trusts it. */
+    suspend fun watch(pkg: String, months: Int?)
+    /** Adds everything unusual so far to the normal profile of the app. */
+    suspend fun markNormal(pkg: String)
+    /** The choice for an app that is about to be installed. Without one, the settings decide. */
+    suspend fun expectInstall(pkg: String, internet: Boolean)
     suspend fun setCountryAllowed(code: String, allowed: Boolean)
     suspend fun addRule(kind: RuleKind, value: String, label: String)
     /** Adds all of these E.164 numbers or none. */
@@ -157,6 +164,9 @@ data class Prefs(
     val vpn: String = "",
     /** True from the start of the VPN until the user stops it, so an update can start it again. */
     val watching: Boolean = false,
+    val watchNewApps: Boolean = true,
+    /** Time of the last weekly summary, or 0. */
+    val watchSummary: Long = 0,
 )
 enum class Theme { SYSTEM, DARK, LIGHT }
 /** Which apps have ads and trackers blocked. ALL leaves out the apps that the user allowed. */

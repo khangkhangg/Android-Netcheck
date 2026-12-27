@@ -309,14 +309,14 @@ internal fun installer(pm: PackageManager, pkg: String): String? = try {
     null // removed during the scan
 }
 
-private fun granted(info: PackageInfo): List<String> {
+internal fun granted(info: PackageInfo): List<String> {
     val flags = info.requestedPermissionsFlags ?: return emptyList()
     return info.requestedPermissions.orEmpty().filterIndexed { i, _ ->
         flags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
     }
 }
 
-private fun certificates(info: PackageInfo): List<String> {
+internal fun certificates(info: PackageInfo): List<String> {
     val signing = info.signingInfo ?: return emptyList()
     val signers = if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
     return signers.orEmpty().flatMap { signer ->

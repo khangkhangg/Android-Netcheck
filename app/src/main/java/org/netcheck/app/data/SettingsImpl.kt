@@ -34,6 +34,8 @@ class SettingsImpl(context: Context) : Settings {
             holdSideloaded = f.getBoolean("holdSideloaded", d.holdSideloaded),
             blockDownloads = f.getBoolean("blockDownloads", d.blockDownloads),
             watching = f.getBoolean("watching", d.watching),
+            watchNewApps = f.getBoolean("watchNewApps", d.watchNewApps),
+            watchSummary = f.getLong("watchSummary", d.watchSummary),
             blockUnencrypted = f.getBoolean("blockUnencrypted", d.blockUnencrypted),
             startOnBoot = f.getBoolean("startOnBoot", d.startOnBoot),
             keepDays = f.getInt("keepDays", d.keepDays),
@@ -64,6 +66,8 @@ class SettingsImpl(context: Context) : Settings {
         putBoolean("holdSideloaded", p.holdSideloaded)
         putBoolean("blockDownloads", p.blockDownloads)
         putBoolean("watching", p.watching)
+        putBoolean("watchNewApps", p.watchNewApps)
+        putLong("watchSummary", p.watchSummary)
         putBoolean("blockUnencrypted", p.blockUnencrypted)
         putBoolean("startOnBoot", p.startOnBoot)
         putInt("keepDays", p.keepDays)

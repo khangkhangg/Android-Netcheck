@@ -100,7 +100,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
             },
             dismissButton = { NetButton("Cancel") { ask = null } },
             title = { Text("Clear history?", style = Net.title) },
-            text = { Text("This deletes the connection records, call records and alerts on this phone. You cannot undo it. Your rules stay.", style = Net.body) },
+            text = { Text("This deletes the connection records, call records and alerts on this phone. You cannot undo it. Your rules stay. Watched apps start learning again.", style = Net.body) },
         )
         Ask.LOCK -> VpnLockDialog { ask = null }
         null -> Unit

@@ -30,6 +30,8 @@ Blocking works only while Netcheck is watching. It starts again by itself after 
 
 Netcheck can send your apps through your own WireGuard VPN and check their traffic at the same time. Add a setup in Settings, VPN from a file, a QR code or copied text. This works with the WireGuard server of a GL.iNet router, also with obfuscation, and with VPN services that offer a WireGuard file. OpenVPN is not supported. See [docs/VPN.md](docs/VPN.md).
 
+While the VPN is on, its page shows where websites see you with and without it, so you can tell if it works.
+
 ### Tailscale
 
 Netcheck can connect to your Tailscale network, so you can reach your own devices while it checks traffic. This is off until you turn it on in Settings, VPN. Ping, exit nodes, subnet routes and Taildrop are not supported. Netcheck is not made or supported by Tailscale Inc.
@@ -42,6 +44,8 @@ Netcheck can connect to your Tailscale network, so you can reach your own device
 - Points out apps that upload a lot while the screen is off, or contact a server at regular times.
 - Alerts you when an app gets access to your screen, your notifications or phone controls.
 - Shows the trackers inside an app and the permissions it has.
+- Watches new apps for 1, 2 or 6 months. Netcheck learns what is normal in the first week online. Then it checks new servers, large uploads and new access, and tells you.
+- Checks an APK before you install it. Open the file with Netcheck, or use Spyware scan, Check an app file. You see list matches and what the app could ask for, then install it with or without internet.
 
 ### Calls
 
@@ -63,7 +67,7 @@ Netcheck prepares a report, and you send it yourself.
 
 - Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. WireGuard and Tailscale are built in for this reason.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
-- It cannot recognize a malicious file in an encrypted download, and it cannot stop an installation. Downloads that an app hands to Android's download manager show up as Download Manager, without the name of the app.
+- It cannot recognize a malicious file in an encrypted download, and it cannot stop an installation that another app starts. Downloads that an app hands to Android's download manager show up as Download Manager, without the name of the app.
 - It does not show traffic inside your home network, such as to a printer.
 - A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list. The risk score can also flag a safe app, because backup and remote control apps behave in similar ways.
 - Ads that come from the same server as the content still show, such as in YouTube, and websites can show an empty box where an ad was. Blocking ads can also break some apps.
@@ -80,6 +84,8 @@ These are the times when Netcheck itself uses the internet or passes data on:
 - **DNS lookups.** DNS turns a name such as example.com into an address. Your apps' lookups go to the DNS servers of your network, as they would without Netcheck. If the network gives none that Netcheck can use, they go to Quad9, a public DNS service at `9.9.9.9`.
 - **Tailscale.** While it is on, Tailscale's servers get your account, the device name, system version, public keys and network addresses. While it is off, nothing contacts Tailscale.
 - **Your own VPN.** While it is on, the VPN server gets the traffic of your apps.
+- **The location check.** When you open the page of a VPN that is connected, Netcheck asks get.geojs.io where you are, through the VPN and without it. That site sees both IP addresses.
+- **The VirusTotal link.** When you tap it, your browser sends the fingerprint of the app file to VirusTotal.
 - **The "Ask DNS server" button.** When you tap it on a connection, the address of that server goes to your DNS server to find its name.
 - **Reports, links and shared files.** Reports leave the phone only when you send them. The GitHub report is different in one way: GitHub gets the app's name, package name and file fingerprint as soon as you open the page.
 

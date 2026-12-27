@@ -32,7 +32,7 @@ internal data class Config(val rules: List<Rule>, val apps: Map<String, AppChoic
     val blockedApps = rules.filter { it.enabled && it.kind == RuleKind.APP }.map { it.value }.toSet()
 }
 
-internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 5) {
+internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 6) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -63,9 +63,21 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
             "CREATE TABLE scan(pkg TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL)",
             "INSERT INTO rule(kind, value, label) VALUES('COUNTRY', 'KP', 'North Korea')",
         ).forEach { db.execSQL(it) }
+        createWatch(db)
     }
 
+    private fun createWatch(db: SQLiteDatabase) = listOf(
+        // until is 0 for an app that the user trusts.
+        """CREATE TABLE watch(pkg TEXT PRIMARY KEY, start INTEGER NOT NULL, months INTEGER NOT NULL, until INTEGER NOT NULL,
+            first INTEGER, ended INTEGER NOT NULL DEFAULT 0)""",
+        """CREATE TABLE watch_item(pkg TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL,
+            state TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY(pkg, kind, value))""",
+        """CREATE TABLE watch_day(pkg TEXT NOT NULL, day INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
+            received INTEGER NOT NULL DEFAULT 0, connections INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(pkg, day))""",
+    ).forEach { db.execSQL(it) }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 6) createWatch(db)
         if (oldVersion < 5) db.execSQL("ALTER TABLE alert ADD COLUMN ask TEXT")
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE conn ADD COLUMN sent_off INTEGER NOT NULL DEFAULT 0")

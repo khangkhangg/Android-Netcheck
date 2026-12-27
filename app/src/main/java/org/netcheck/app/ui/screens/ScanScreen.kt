@@ -1,8 +1,11 @@
 package org.netcheck.app.ui.screens
 
+import android.content.Intent
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +42,7 @@ import org.netcheck.app.core.Graph
 import org.netcheck.app.core.RiskReason
 import org.netcheck.app.core.ScanCheck
 import org.netcheck.app.core.ScanReport
+import org.netcheck.app.ui.ApkActivity
 import org.netcheck.app.ui.AppIcon
 import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Icons
@@ -59,6 +63,15 @@ fun ScanScreen(nav: NavController, onMenu: () -> Unit) {
         TopBar("Spyware scan", true, { nav.popBackStack() })
         LazyColumn {
             item { ScanSummary(report) }
+            item {
+                val context = LocalContext.current
+                val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) context.startActivity(Intent(context, ApkActivity::class.java).setData(uri))
+                }
+                MoreLine("Check an app file", "Before you install an APK that you downloaded") {
+                    pick.launch(arrayOf("application/vnd.android.package-archive"))
+                }
+            }
             report?.let { r ->
                 if (!r.listsLoaded()) item {
                     Line(

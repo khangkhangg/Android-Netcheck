@@ -67,6 +67,20 @@ data class Rule(val id: Long, val kind: RuleKind, val value: String, val label: 
 /** The answer of the user about [server] for one app, or for every app when Android did not name the app. */
 fun answerKey(pkg: String?, server: String) = "${pkg.orEmpty()}|$server"
 
+/** [learnedAt] is the end of the first week, or null before the first connection. [until] can be in the past. */
+data class Watched(
+    val pkg: String, val name: String, val start: Long, val months: Int, val until: Long, val learnedAt: Long?,
+    val items: List<WatchItem>, val days: List<WatchDay>,
+) {
+    val unusual get() = items.filter { it.state != WatchItem.State.NORMAL }
+}
+data class WatchDay(val day: Long, val sent: Long, val received: Long, val connections: Int)
+/** CHECKED is new for the app, but Netcheck found nothing bad about it. */
+data class WatchItem(val kind: Kind, val value: String, val time: Long, val state: State, val note: String) {
+    enum class Kind { SERVER, DATA, ACCESS, SOURCE, VERSION }
+    enum class State { NORMAL, CHECKED, RISKY }
+}
+
 data class ScanReport(val time: Long, val appsChecked: Int, val checks: List<ScanCheck>, val found: List<AppInfo>)
 data class ScanCheck(val kind: RiskReason.Kind, val title: String, val matches: List<String>)
 
