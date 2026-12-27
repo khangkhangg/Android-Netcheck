@@ -135,7 +135,9 @@ data class Prefs(
     val notifyHighRisk: Boolean = true, val notifyCountries: Boolean = true, val notifyNewApps: Boolean = true,
     val updateOnWifiOnly: Boolean = false, val callBlocking: Boolean = true, val blockSpamCalls: Boolean = true,
     val blockForeignCalls: Boolean = false, val homeCountry: String? = null, val silenceInstead: Boolean = false,
-    val notSpam: Set<String> = emptySet(), val onboarded: Boolean = false,
+    val notSpam: Set<String> = emptySet(), val onboarded: Boolean = false, val tailscale: Boolean = false,
+    /** The last known name ending of the Tailscale network, such as "tail1.ts.net". */
+    val tailnet: String = "",
 )
 enum class Theme { SYSTEM, DARK, LIGHT }
 /** Which apps have ads and trackers blocked. ALL leaves out the apps that the user allowed. */

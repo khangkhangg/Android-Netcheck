@@ -20,8 +20,6 @@
 
 #include "netguard.h"
 
-extern char socks5_addr[INET6_ADDRSTRLEN + 1];
-extern int socks5_port;
 extern char socks5_username[127 + 1];
 extern char socks5_password[127 + 1];
 
@@ -309,7 +307,7 @@ void check_tcp_socket(const struct arguments *args,
                     // https://tools.ietf.org/html/rfc1928
                     // https://tools.ietf.org/html/rfc1929
                     // https://en.wikipedia.org/wiki/SOCKS#SOCKS5
-                    if (*socks5_addr && socks5_port)
+                    if (s->tcp.proxied)
                         s->tcp.socks5 = SOCKS5_HELLO;
                     else
                         s->tcp.socks5 = SOCKS5_CONNECTED;
@@ -317,7 +315,10 @@ void check_tcp_socket(const struct arguments *args,
             } else {
                 if (ev->events & EPOLLIN) {
                     uint8_t buffer[32];
-                    ssize_t bytes = recv(s->socket, buffer, sizeof(buffer), 0);
+                    // Netcheck: the server's first data can follow the last answer at once
+                    size_t expected = (s->tcp.socks5 == SOCKS5_CONNECT ?
+                                       6 + (s->tcp.version == 4 ? 4 : 16) : 2);
+                    ssize_t bytes = recv(s->socket, buffer, expected, 0);
                     if (bytes < 0) {
                         log_android(ANDROID_LOG_ERROR, "%s recv SOCKS5 error %d: %s",
                                     session, errno, strerror(errno));
@@ -412,10 +413,6 @@ void check_tcp_socket(const struct arguments *args,
 
                 size_t len = 2 + ulen + 1 + plen;
 
-                char *h = hex(buffer, len);
-                log_android(ANDROID_LOG_INFO, "%s sending SOCKS5 auth: %s",
-                            session, h);
-                ng_free(h, __FILE__, __LINE__);
                 ssize_t sent = send(s->socket, buffer, len, MSG_NOSIGNAL);
                 if (sent < 0) {
                     log_android(ANDROID_LOG_ERROR,
@@ -765,6 +762,7 @@ jboolean handle_tcp(const struct arguments *args,
             s->tcp.dest = tcphdr->dest;
             s->tcp.state = TCP_LISTEN;
             s->tcp.socks5 = SOCKS5_NONE;
+            s->tcp.proxied = (uint8_t) is_proxy(redirect);
             s->tcp.forward = NULL;
             s->next = NULL;
 
@@ -1051,12 +1049,9 @@ int open_tcp_socket(const struct arguments *args,
                     const struct tcp_session *cur, const struct allowed *redirect) {
     int sock;
     int version;
-    if (redirect == NULL) {
-        if (*socks5_addr && socks5_port)
-            version = (strstr(socks5_addr, ":") == NULL ? 4 : 6);
-        else
-            version = cur->version;
-    } else
+    if (redirect == NULL)
+        version = cur->version;
+    else
         version = (strstr(redirect->raddr, ":") == NULL ? 4 : 6);
 
     // Get TCP socket
@@ -1086,29 +1081,14 @@ int open_tcp_socket(const struct arguments *args,
     struct sockaddr_in addr4;
     struct sockaddr_in6 addr6;
     if (redirect == NULL) {
-        if (*socks5_addr && socks5_port) {
-            log_android(ANDROID_LOG_WARN, "TCP%d SOCKS5 to %s/%u",
-                        version, socks5_addr, socks5_port);
-
-            if (version == 4) {
-                addr4.sin_family = AF_INET;
-                inet_pton(AF_INET, socks5_addr, &addr4.sin_addr);
-                addr4.sin_port = htons(socks5_port);
-            } else {
-                addr6.sin6_family = AF_INET6;
-                inet_pton(AF_INET6, socks5_addr, &addr6.sin6_addr);
-                addr6.sin6_port = htons(socks5_port);
-            }
+        if (version == 4) {
+            addr4.sin_family = AF_INET;
+            addr4.sin_addr.s_addr = (__be32) cur->daddr.ip4;
+            addr4.sin_port = cur->dest;
         } else {
-            if (version == 4) {
-                addr4.sin_family = AF_INET;
-                addr4.sin_addr.s_addr = (__be32) cur->daddr.ip4;
-                addr4.sin_port = cur->dest;
-            } else {
-                addr6.sin6_family = AF_INET6;
-                memcpy(&addr6.sin6_addr, &cur->daddr.ip6, 16);
-                addr6.sin6_port = cur->dest;
-            }
+            addr6.sin6_family = AF_INET6;
+            memcpy(&addr6.sin6_addr, &cur->daddr.ip6, 16);
+            addr6.sin6_port = cur->dest;
         }
     } else {
         log_android(ANDROID_LOG_WARN, "TCP%d redirect to %s/%u",

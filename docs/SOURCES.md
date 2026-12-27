@@ -58,3 +58,7 @@ Spamhaus data is downloaded on the phone only, at most once a day unless the use
 | Yet Another Call Blocker data, CallShield | Old data |
 | Vietnam prefix lists | Block up to 10 million numbers without evidence. No open Vietnamese number list found |
 | OISD, StevenBlack | Same job as HaGeZi |
+
+## Code
+
+- Tailscale 1.106.8, BSD-3-Clause, (c) Tailscale Inc and contributors. See [TAILSCALE.md](TAILSCALE.md).

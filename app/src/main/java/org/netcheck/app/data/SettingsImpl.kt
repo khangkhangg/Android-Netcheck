@@ -46,6 +46,8 @@ class SettingsImpl(context: Context) : Settings {
             silenceInstead = f.getBoolean("silenceInstead", d.silenceInstead),
             notSpam = set("notSpam"),
             onboarded = f.getBoolean("onboarded", d.onboarded),
+            tailscale = f.getBoolean("tailscale", d.tailscale),
+            tailnet = f.getString("tailnet", null) ?: d.tailnet,
         )
     }
 
@@ -70,5 +72,7 @@ class SettingsImpl(context: Context) : Settings {
         putBoolean("silenceInstead", p.silenceInstead)
         putStringSet("notSpam", p.notSpam)
         putBoolean("onboarded", p.onboarded)
+        putBoolean("tailscale", p.tailscale)
+        putString("tailnet", p.tailnet)
     }
 }

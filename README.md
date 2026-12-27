@@ -17,6 +17,10 @@ You need Android 10 or newer. There is no root access to set up and no account t
 
 Blocking works only while Netcheck is watching.
 
+### Tailscale
+
+Netcheck can connect to your Tailscale network, so you can reach your own devices while it checks traffic. This is off until you turn it on in Settings. Ping, exit nodes, subnet routes and Taildrop are not supported. Netcheck is not made or supported by Tailscale Inc.
+
 ### Apps
 
 - Compares installed apps with public lists of spyware, stalkerware and malware.
@@ -41,7 +45,7 @@ Netcheck prepares a report, and you send it yourself.
 
 ## What it cannot do
 
-- Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app.
+- Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. Tailscale is built in for this reason.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
 - It does not show traffic inside your home network, such as to a printer.
 - A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list.
@@ -57,6 +61,7 @@ These are the times when Netcheck itself uses the internet or passes data on:
 
 - **List updates.** The phone downloads the lists straight from their public sources, once a day or once a week. Those sites get your IP address, as with any download, and the name "Netcheck" with its version. They get nothing about your apps, traffic or calls.
 - **DNS lookups.** DNS turns a name such as example.com into an address. Your apps' lookups go to the DNS servers of your network, as they would without Netcheck. If the network gives none that Netcheck can use, they go to Quad9, a public DNS service at `9.9.9.9`.
+- **Tailscale.** While it is on, Tailscale's servers get your account, the device name, system version, public keys and network addresses. While it is off, nothing contacts Tailscale.
 - **The "Ask DNS server" button.** When you tap it on a connection, the address of that server goes to your DNS server to find its name.
 - **Reports, links and shared files.** Reports leave the phone only when you send them. The GitHub report is different in one way: GitHub gets the app's name, package name and file fingerprint as soon as you open the page.
 
@@ -110,6 +115,10 @@ If Windows reports that a path is too long, add `-PoutDir=C:/nc`. The build then
 
 Run the tests with `./gradlew testDebugUnitTest`.
 
+### Add Tailscale
+
+The Tailscale library is not in this repo because of its size. The app builds and runs without it, but the Tailscale switch then shows an error. See [docs/TAILSCALE.md](docs/TAILSCALE.md) to build it.
+
 ### Sign a release with your own key
 
 Debug builds need no key of yours. Without one, `./gradlew assembleRelease` makes an unsigned APK, which Android does not install.
@@ -135,6 +144,7 @@ Git ignores both files. Keep a backup of the key, because Android accepts an upd
 Netcheck is under the [GNU General Public License v3](LICENSE).
 
 - The traffic engine comes from [NetGuard](https://github.com/M66B/NetGuard) by Marcel Bokhorst, GPLv3, changed for Netcheck in December 2026. The changes are marked "Netcheck" in the code.
+- Tailscale support uses open source code by [Tailscale Inc and contributors](https://github.com/tailscale/tailscale), BSD-3-Clause.
 - The IPv6 header check follows [TrackerControl](https://github.com/TrackerControl/tracker-control-android).
 - Phone number data comes from Google's [libphonenumber](https://github.com/google/libphonenumber).
 - [IP Geolocation by DB-IP](https://db-ip.com).

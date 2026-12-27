@@ -20,6 +20,7 @@
 #include "netguard.h"
 
 extern int loglevel;
+extern int socks5_port;
 
 uint16_t calc_checksum(uint16_t start, const uint8_t *buffer, size_t length) {
     register uint32_t sum = start;
@@ -165,6 +166,11 @@ int is_event(int fd, short event) {
         return 0;
     else
         return (p.revents & event);
+}
+
+// Netcheck: Kotlin sends a connection to Tailscale by redirecting it to the proxy port
+int is_proxy(const struct allowed *redirect) {
+    return (redirect != NULL && socks5_port && redirect->rport == socks5_port);
 }
 
 int is_readable(int fd) {

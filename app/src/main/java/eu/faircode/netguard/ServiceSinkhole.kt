@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -32,6 +34,10 @@ import org.netcheck.app.core.ConnKey
 import org.netcheck.app.core.Graph
 import org.netcheck.app.engine.EngineImpl
 import org.netcheck.app.engine.httpPreview
+import org.netcheck.app.tailscale.Link
+import org.netcheck.app.tailscale.Tailscale
+import org.netcheck.app.tailscale.isTailscaleAddress
+import org.netcheck.app.tailscale.isTailscaleName
 
 /**
  * The VPN that carries traffic to the C engine. Modeled on NetGuard's ServiceSinkhole, GPLv3.
@@ -48,6 +54,7 @@ class ServiceSinkhole : VpnService() {
     private external fun jni_recheck(context: Long)
     private external fun jni_get_mtu(): Int
     private external fun jni_pcap(name: String?, recordSize: Int, fileSize: Int)
+    private external fun jni_socks5(addr: String, port: Int, username: String, password: String)
     private external fun jni_done(context: Long)
 
     private val main = Handler(Looper.getMainLooper())
@@ -61,6 +68,7 @@ class ServiceSinkhole : VpnService() {
     private var network: Network? = null
     private var properties: LinkProperties? = null
     @Volatile private var dnsServers = emptySet<String>()
+    @Volatile private var tailscale: Link? = null
 
     /** Address to name, stored once per app ("uid address") and once for all apps ("address"). */
     private val names = LruCache<String, String>(16384)
@@ -74,6 +82,7 @@ class ServiceSinkhole : VpnService() {
             val reconnect = changed != network || dnsOf(new) != dnsServers
             network = changed
             properties = new
+            Tailscale.network(new.interfaceName)
             if (vpn != null && reconnect) connect()
         }
     }
@@ -85,11 +94,20 @@ class ServiceSinkhole : VpnService() {
         EngineImpl.pcapFile?.let(::startPcap)
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "Protection status", NotificationManager.IMPORTANCE_LOW))
-        connectivity.registerDefaultNetworkCallback(networkCallback, main)
+        // The default network of a VPN's own app is that VPN from Android 12, which hides changes of the real one.
+        if (Build.VERSION.SDK_INT >= 31) {
+            val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+            connectivity.registerBestMatchingNetworkCallback(request, networkCallback, main)
+        } else connectivity.registerDefaultNetworkCallback(networkCallback, main)
         scope.launch {
             Graph.settings.state.map { it.watchOnly }.distinctUntilChanged().drop(1)
                 .collect { if (vpn != null) connect() }
         }
+        scope.launch {
+            Graph.settings.state.map { it.tailscale to it.tailnet }.distinctUntilChanged().drop(1)
+                .collect { if (vpn != null) { syncTailscale(); connect() } }
+        }
+        scope.launch { Tailscale.link.drop(1).collect { if (vpn != null && it != tailscale) connect() } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -103,6 +121,7 @@ class ServiceSinkhole : VpnService() {
             network = connectivity.activeNetwork
             properties = connectivity.getLinkProperties(network)
             connect()
+            syncTailscale()
         }
         return if (vpn == null) START_NOT_STICKY else START_STICKY
     }
@@ -133,10 +152,15 @@ class ServiceSinkhole : VpnService() {
 
     fun stopPcap() = jni_pcap(null, 0, 0)
 
+    private fun syncTailscale() {
+        if (vpn != null && Graph.settings.state.value.tailscale) Tailscale.start(this) else Tailscale.stop()
+    }
+
     private fun connect() {
         val old = vpn
         stopTunnel()
         // The new interface opens before the old one closes, so no traffic leaves unchecked.
+        tailscale = Tailscale.link.value
         val next = try {
             establishVpn()
         } catch (e: Exception) {
@@ -151,6 +175,7 @@ class ServiceSinkhole : VpnService() {
         }
 
         val fd = next.fd
+        tailscale.let { jni_socks5(LOOPBACK, it?.port ?: 0, it?.user.orEmpty(), it?.secret.orEmpty()) }
         jni_start(native, Log.ERROR)
         lateinit var thread: Thread
         thread = Thread({
@@ -178,6 +203,7 @@ class ServiceSinkhole : VpnService() {
         stopTunnel()
         vpn?.close()
         vpn = null
+        syncTailscale()
         EngineImpl.running.value = false
         EngineImpl.startedAt.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -225,6 +251,12 @@ class ServiceSinkhole : VpnService() {
             .addRoute("64:ff9b::", 96) // IPv4 servers on IPv6-only networks (NAT64)
         openApp()?.let(builder::setConfigureIntent)
         properties?.domains?.let(builder::addSearchDomain)
+        val prefs = Graph.settings.state.value
+        if (prefs.tailscale) {
+            builder.addRoute("fd7a:115c:a1e0::", 48)
+            // Lets a short name such as "nas" find a Tailscale device.
+            if (prefs.tailnet.isNotEmpty()) builder.addSearchDomain(prefs.tailnet)
+        }
         addPublicRoutes(builder, 0, 0)
         for (dns in dnsServers) {
             builder.addDnsServer(dns)
@@ -306,7 +338,16 @@ class ServiceSinkhole : VpnService() {
     }
 
     private fun isAddressAllowed(packet: Packet): Allowed? = try {
-        if (isSystemDns(packet.daddr, packet.dport) || isPacketAllowed(packet)) Allowed() else null
+        val systemDns = isSystemDns(packet.daddr, packet.dport)
+        val prefs = Graph.settings.state.value
+        val viaTailscale = prefs.tailscale &&
+            (isTailscaleName(packet.data, prefs.tailnet) || !systemDns && isTailscaleAddress(packet.daddr))
+        when {
+            !systemDns && !isPacketAllowed(packet) -> null
+            !viaTailscale -> Allowed()
+            packet.protocol != TCP && packet.protocol != UDP -> null // ping is not supported
+            else -> tailscale?.let { Allowed(LOOPBACK, it.port) } // never past a Tailscale that is not ready
+        }
     } catch (e: Exception) {
         Log.e(TAG, "Policy failed", e) // a bug here must not cut off the internet
         Allowed()
@@ -348,7 +389,9 @@ class ServiceSinkhole : VpnService() {
     }
 
     private fun payloadSeen(protocol: Int, sport: Int, daddr: String, dport: Int, plain: ByteArray?) {
-        Graph.store.payload(ConnKey(protocol, sport, daddr, dport), plain == null, plain?.let(::httpPreview))
+        // Tailscale encrypts everything between the devices.
+        val encrypted = plain == null || Graph.settings.state.value.tailscale && isTailscaleAddress(daddr)
+        Graph.store.payload(ConnKey(protocol, sport, daddr, dport), encrypted, if (encrypted) null else plain?.let(::httpPreview))
     }
 
     private fun accountUsage(usage: Usage) {
@@ -370,6 +413,7 @@ class ServiceSinkhole : VpnService() {
         private const val ACTION_STOP = "org.netcheck.app.STOP"
         private const val NOTIFY_RUNNING = 1
         private const val NOTIFY_STOPPED = 2
+        private const val LOOPBACK = "127.0.0.1"
         private const val TCP = 6
         private const val UDP = 17
         private const val DNS_NXDOMAIN = 3

@@ -3,6 +3,7 @@ build/
 .cxx/
 .kotlin/
 docs/mockup/
+app/src/main/jniLibs/
 local.properties
 *.apk
 *.keystore

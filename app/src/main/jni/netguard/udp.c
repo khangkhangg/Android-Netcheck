@@ -21,6 +21,24 @@
 #include "netguard.h"
 
 extern FILE *pcap_file;
+extern char socks5_password[127 + 1];
+
+// Netcheck: the relay needs the secret and the real destination before the data
+static ssize_t send_relay(int sock, const struct udp_session *cur,
+                          const uint8_t *data, size_t datalen) {
+    const uint8_t alen = (uint8_t) (cur->version == 4 ? 4 : 16);
+    struct iovec parts[] = {
+            {socks5_password,       strlen(socks5_password)},
+            {(void *) &alen,        1},
+            {(void *) &cur->daddr,  alen},
+            {(void *) &cur->dest,   2},
+            {(void *) data,         datalen}
+    };
+    struct msghdr msg = {.msg_iov = parts, .msg_iovlen = 5};
+    const ssize_t header = (ssize_t) strlen(socks5_password) + 1 + alen + 2;
+    const ssize_t sent = sendmsg(sock, &msg, MSG_NOSIGNAL);
+    return (sent < 0 ? sent : sent - header);
+}
 
 int get_udp_timeout(const struct udp_session *u, int sessions, int maxsessions) {
     int timeout = (ntohs(u->dest) == 53 ? UDP_TIMEOUT_53 : UDP_TIMEOUT_ANY);
@@ -293,6 +311,7 @@ jboolean handle_udp(const struct arguments *args,
         s->udp.source = udphdr->source;
         s->udp.dest = udphdr->dest;
         s->udp.state = UDP_ACTIVE;
+        s->udp.proxied = (uint8_t) is_proxy(redirect);
         s->next = NULL;
 
         // Open UDP socket
@@ -358,10 +377,12 @@ jboolean handle_udp(const struct arguments *args,
         }
     }
 
-    if (sendto(cur->socket, data, (socklen_t) datalen, MSG_NOSIGNAL,
-               (rversion == 4 ? (const struct sockaddr *) &addr4
-                              : (const struct sockaddr *) &addr6),
-               (socklen_t) (rversion == 4 ? sizeof(addr4) : sizeof(addr6))) != datalen) {
+    if ((cur->udp.proxied
+         ? send_relay(cur->socket, &cur->udp, data, datalen)
+         : sendto(cur->socket, data, (socklen_t) datalen, MSG_NOSIGNAL,
+                  (rversion == 4 ? (const struct sockaddr *) &addr4
+                                 : (const struct sockaddr *) &addr6),
+                  (socklen_t) (rversion == 4 ? sizeof(addr4) : sizeof(addr6)))) != datalen) {
         log_android(ANDROID_LOG_ERROR, "UDP sendto error %d: %s", errno, strerror(errno));
         if (errno != EINTR && errno != EAGAIN) {
             cur->udp.state = UDP_FINISHING;
@@ -392,6 +413,18 @@ int open_udp_socket(const struct arguments *args,
     // Protect socket
     if (protect_socket(args, sock) < 0)
         return -1;
+
+    // Netcheck: a connected socket takes answers from the relay only
+    if (cur->proxied) {
+        struct sockaddr_in relay = {.sin_family = AF_INET, .sin_port = htons(redirect->rport)};
+        inet_pton(AF_INET, redirect->raddr, &relay.sin_addr);
+        if (connect(sock, (const struct sockaddr *) &relay, sizeof(relay)) < 0) {
+            log_android(ANDROID_LOG_ERROR, "UDP connect error %d: %s", errno, strerror(errno));
+            close(sock);
+            return -1;
+        }
+        return sock;
+    }
 
     // Check for broadcast/multicast
     if (cur->version == 4) {

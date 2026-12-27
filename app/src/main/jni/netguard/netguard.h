@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <sys/types.h>
 #include <sys/ioctl.h>
+#include <sys/uio.h>
 #include <sys/socket.h>
 #include <sys/epoll.h>
 #include <dlfcn.h>
@@ -154,6 +155,7 @@ struct udp_session {
     __be16 dest; // network notation
 
     uint8_t state;
+    uint8_t proxied; // Netcheck: goes to Tailscale's relay
 };
 
 struct tcp_session {
@@ -192,6 +194,7 @@ struct tcp_session {
 
     uint8_t state;
     uint8_t socks5;
+    uint8_t proxied; // Netcheck: goes to Tailscale over SOCKS5
     uint8_t inspected; // Netcheck: first client payload was reported
     struct segment *forward;
 };
@@ -582,6 +585,8 @@ char *hex(const u_int8_t *data, const size_t len);
 int is_readable(int fd);
 
 int is_writable(int fd);
+
+int is_proxy(const struct allowed *redirect);
 
 long long get_ms();
 

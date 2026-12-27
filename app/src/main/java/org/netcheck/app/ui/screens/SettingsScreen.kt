@@ -118,6 +118,10 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
                 ) { choosingApps = true }
             }
             item {
+                Section("Network")
+                MoreLine("Tailscale", if (prefs.tailscale) "On" else "Off") { nav.navigate(Route.TAILSCALE) }
+            }
+            item {
                 Section("Save or share")
                 Line(
                     "Save connection list", sub = "CSV, opens in Excel",
@@ -174,6 +178,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
                 Line("Developer", sub = "Khang")
                 Line("Website", sub = "www.vietnamcos.com", onClick = { openLink("https://www.vietnamcos.com") })
                 Line("Based on NetGuard", sub = "By Marcel Bokhorst, under the GPLv3 license")
+                Line("Uses open source code from Tailscale", sub = "By Tailscale Inc and contributors, under the BSD-3-Clause license")
                 Line("IP geolocation by DB-IP", sub = "https://db-ip.com", divider = false, onClick = { openLink("https://db-ip.com") })
             }
         }

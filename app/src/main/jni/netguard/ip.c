@@ -142,7 +142,7 @@ void handle_ip(const struct arguments *args,
     char source[INET6_ADDRSTRLEN + 1];
     char dest[INET6_ADDRSTRLEN + 1];
     char flags[10];
-    char data[16];
+    char data[DNS_QNAME_MAX + 2]; // Netcheck: also holds a DNS question
     int flen = 0;
     uint8_t *payload;
 
@@ -326,6 +326,15 @@ void handle_ip(const struct arguments *args,
     else if (protocol == IPPROTO_TCP && !syn)
         allowed = inspect_tcp(args, pkt, length, payload, dest); // Netcheck: existing session
     else {
+        // Netcheck: names of Tailscale devices go to Tailscale
+        if (protocol == IPPROTO_UDP && dport == 53) {
+            const uint8_t *question = payload + sizeof(struct udphdr);
+            *data = '?';
+            if (get_qname(question, length - (question - pkt),
+                          sizeof(struct dns_header), data + 1) < 0)
+                *data = 0;
+        }
+
         jobject objPacket = create_packet(
                 args, version, protocol, flags, source, sport, dest, dport, data, uid, 0);
         redirect = is_address_allowed(args, objPacket);
