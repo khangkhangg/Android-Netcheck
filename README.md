@@ -1,0 +1,141 @@
+# Netcheck
+
+Netcheck is a free Android app that shows which apps on your phone talk to which countries and servers, and lets you block them. It also compares your apps with public spyware lists and warns you about spam calls. It is made by Khang, [www.vietnamcos.com](https://www.vietnamcos.com).
+
+You need Android 10 or newer. There is no root access to set up and no account to create.
+
+## What it does
+
+### Internet traffic
+
+- Lists the connections of each app, with the server, country, network owner, data size and whether the connection was encrypted.
+- Blocks one app, or only its Wi-Fi or mobile data.
+- Blocks a country or a server for every app.
+- Blocks known malware servers. This is on from the start.
+- Blocks ads and trackers for all apps or only the apps you choose. This is off until you turn it on.
+- Can also block new apps until you allow them, and unencrypted web connections.
+
+Blocking works only while Netcheck is watching.
+
+### Apps
+
+- Compares installed apps with public lists of spyware, stalkerware and malware.
+- Points out risky signs, such as an app that can read your screen, has no icon or did not come from a known app store.
+- Shows the trackers inside an app and the permissions it has.
+
+### Calls
+
+- Shows the country of a caller, and the region when the number reveals it.
+- Warns about numbers on public spam lists.
+- Blocks numbers, countries, calls from abroad and known spam numbers. Lists that are less certain only warn.
+- Imports numbers to block from a text or CSV file, up to 5,000 at a time.
+
+Android asks you to make Netcheck your caller ID and spam app before it can check calls.
+
+### Reports
+
+Netcheck prepares a report, and you send it yourself.
+
+- Spam calls can go to 156 in Vietnam by text message, or to the US form at donotcall.gov.
+- Suspicious apps can go to Google's malware form, or to a public stalkerware list on GitHub.
+
+## What it cannot do
+
+- Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app.
+- It cannot read encrypted content. It shows where the data goes, not what is inside.
+- It does not show traffic inside your home network, such as to a printer.
+- A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list.
+- Ads that come from the same server as the content still show, such as in YouTube. Blocking ads can also break some apps.
+- Spam lists cover only the US, Germany, Turkey and Chile. There is none for Vietnam, because no open list was found.
+- Callers can fake the number you see. Netcheck cannot check calls that hide their number.
+
+## Privacy
+
+Netcheck has no server of its own, no account, no ads and no analytics. Connection records, call records and scan results stay on your phone. You choose to keep connection and call records for 1, 7 or 30 days.
+
+These are the times when Netcheck itself uses the internet or passes data on:
+
+- **List updates.** The phone downloads the lists straight from their public sources, once a day or once a week. Those sites get your IP address, as with any download, and the name "Netcheck" with its version. They get nothing about your apps, traffic or calls.
+- **DNS lookups.** DNS turns a name such as example.com into an address. Your apps' lookups go to the DNS servers of your network, as they would without Netcheck. If the network gives none that Netcheck can use, they go to Quad9, a public DNS service at `9.9.9.9`.
+- **The "Ask DNS server" button.** When you tap it on a connection, the address of that server goes to your DNS server to find its name.
+- **Reports, links and shared files.** Reports leave the phone only when you send them. The GitHub report is different in one way: GitHub gets the app's name, package name and file fingerprint as soon as you open the page.
+
+For unencrypted web requests, Netcheck saves up to the first 512 characters on the phone so that you can see what was sent. It hides sign-in headers and cookies, but the rest can be private. A raw traffic recording is not cleaned this way, so be careful who you share it with.
+
+## Public lists
+
+| Used for | Sources |
+| --- | --- |
+| Country and owner of a server | DB-IP |
+| Ads and trackers | HaGeZi, AdGuard, IzzyOnDroid |
+| Dangerous servers | HaGeZi, CERT Polska, Taiwan police, Spamhaus, Echap, MVT |
+| Spyware, malware and risky loan apps | Echap, MVT and Amnesty International, AndroDR, ESET, MALVORA, PRODAFT, CERT-AGID, Lookout, Volexity, Cisco Talos, LoanWatch |
+| Spam calls | FCC, FTC complaints mirror, Bundesnetzagentur, Turkish Spam Numbers, SpamChile |
+
+See [docs/SOURCES.md](docs/SOURCES.md) for links, licenses and the lists that were left out.
+
+## Build and install
+
+You need these tools:
+
+- JDK 21
+- Android SDK Platform 37
+- Android NDK 28.2.13676358
+- CMake 3.22.1
+
+Gradle 9.9.4 downloads itself on the first build. The app supports `arm64-v8a` and `x86_64` devices.
+
+1. Clone the repo.
+
+   ```
+   git clone https://github.com/khangkhangg/Android-Netcheck.git
+   cd Android-Netcheck
+   ```
+
+2. Set `ANDROID_HOME` to your Android SDK folder, or open the project in Android Studio, which does this for you.
+
+3. Build the debug app. On Windows, use `gradlew.bat` instead of `./gradlew`.
+
+   ```
+   ./gradlew assembleDebug
+   ```
+
+4. Turn on USB debugging on the phone, connect it and install the app.
+
+   ```
+   adb install app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+If Windows reports that a path is too long, add `-PoutDir=C:/nc`. The build then goes to that folder instead of `app/build`.
+
+Run the tests with `./gradlew testDebugUnitTest`.
+
+### Sign a release with your own key
+
+Debug builds need no key of yours. Without one, `./gradlew assembleRelease` makes an unsigned APK, which Android does not install.
+
+1. Create a key in the project folder. The file name and alias must be exactly these.
+
+   ```
+   keytool -genkeypair -keystore netcheck.keystore -alias netcheck -keyalg RSA -keysize 4096 -validity 10000
+   ```
+
+2. Create `signing.properties` next to it with this single line. The key and the keystore must have the same password.
+
+   ```
+   password=YOUR_PASSWORD
+   ```
+
+3. Run `./gradlew assembleRelease`.
+
+Git ignores both files. Keep a backup of the key, because Android accepts an update only when it has the same key.
+
+## License and credits
+
+Netcheck is under the [GNU General Public License v3](LICENSE).
+
+- The traffic engine comes from [NetGuard](https://github.com/M66B/NetGuard) by Marcel Bokhorst, GPLv3, changed for Netcheck in December 2026. The changes are marked "Netcheck" in the code.
+- The IPv6 header check follows [TrackerControl](https://github.com/TrackerControl/tracker-control-android).
+- Phone number data comes from Google's [libphonenumber](https://github.com/google/libphonenumber).
+- [IP Geolocation by DB-IP](https://db-ip.com).
+- The other lists are credited in [docs/SOURCES.md](docs/SOURCES.md).

@@ -1,0 +1,74 @@
+package org.netcheck.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.netcheck.app.core.AdBlocking
+import org.netcheck.app.core.Prefs
+import org.netcheck.app.core.Settings
+import org.netcheck.app.core.Theme
+
+class SettingsImpl(context: Context) : Settings {
+    private val file = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    override val state = MutableStateFlow(read(file))
+
+    @Synchronized
+    override fun update(change: (Prefs) -> Prefs) {
+        val new = change(state.value)
+        file.edit { write(new) }
+        state.value = new
+    }
+
+    private fun read(f: SharedPreferences): Prefs {
+        val d = Prefs()
+        fun set(key: String) = f.getStringSet(key, null)?.toSet() ?: emptySet()
+        return Prefs(
+            blockingOn = f.getBoolean("blockingOn", d.blockingOn),
+            blockMalware = f.getBoolean("blockMalware", d.blockMalware),
+            // Version 0.1 had one switch for all apps.
+            adBlocking = AdBlocking.entries.find { it.name == f.getString("adBlocking", null) }
+                ?: if (f.getBoolean("blockTrackers", false)) AdBlocking.ALL else d.adBlocking,
+            blockNewApps = f.getBoolean("blockNewApps", d.blockNewApps),
+            blockUnencrypted = f.getBoolean("blockUnencrypted", d.blockUnencrypted),
+            startOnBoot = f.getBoolean("startOnBoot", d.startOnBoot),
+            keepDays = f.getInt("keepDays", d.keepDays),
+            watchOnly = set("watchOnly"),
+            theme = Theme.entries.find { it.name == f.getString("theme", null) } ?: d.theme,
+            notifyHighRisk = f.getBoolean("notifyHighRisk", d.notifyHighRisk),
+            notifyCountries = f.getBoolean("notifyCountries", d.notifyCountries),
+            notifyNewApps = f.getBoolean("notifyNewApps", d.notifyNewApps),
+            updateOnWifiOnly = f.getBoolean("updateOnWifiOnly", d.updateOnWifiOnly),
+            callBlocking = f.getBoolean("callBlocking", d.callBlocking),
+            blockSpamCalls = f.getBoolean("blockSpamCalls", d.blockSpamCalls),
+            blockForeignCalls = f.getBoolean("blockForeignCalls", d.blockForeignCalls),
+            homeCountry = f.getString("homeCountry", null),
+            silenceInstead = f.getBoolean("silenceInstead", d.silenceInstead),
+            notSpam = set("notSpam"),
+            onboarded = f.getBoolean("onboarded", d.onboarded),
+        )
+    }
+
+    private fun SharedPreferences.Editor.write(p: Prefs) {
+        putBoolean("blockingOn", p.blockingOn)
+        putBoolean("blockMalware", p.blockMalware)
+        putString("adBlocking", p.adBlocking.name)
+        putBoolean("blockNewApps", p.blockNewApps)
+        putBoolean("blockUnencrypted", p.blockUnencrypted)
+        putBoolean("startOnBoot", p.startOnBoot)
+        putInt("keepDays", p.keepDays)
+        putStringSet("watchOnly", p.watchOnly)
+        putString("theme", p.theme.name)
+        putBoolean("notifyHighRisk", p.notifyHighRisk)
+        putBoolean("notifyCountries", p.notifyCountries)
+        putBoolean("notifyNewApps", p.notifyNewApps)
+        putBoolean("updateOnWifiOnly", p.updateOnWifiOnly)
+        putBoolean("callBlocking", p.callBlocking)
+        putBoolean("blockSpamCalls", p.blockSpamCalls)
+        putBoolean("blockForeignCalls", p.blockForeignCalls)
+        putString("homeCountry", p.homeCountry)
+        putBoolean("silenceInstead", p.silenceInstead)
+        putStringSet("notSpam", p.notSpam)
+        putBoolean("onboarded", p.onboarded)
+    }
+}

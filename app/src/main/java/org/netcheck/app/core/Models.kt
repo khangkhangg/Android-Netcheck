@@ -1,0 +1,57 @@
+package org.netcheck.app.core
+
+enum class ConnStatus { OPEN, CLOSED, BLOCKED }
+enum class Risk { NONE, WATCH, HIGH }
+enum class Severity { WATCH, HIGH }
+
+/**
+ * [encrypted] is null until the first payload is seen. [country] is ISO 3166 alpha-2, or "??" when unknown.
+ * [askedBy] names the apps that looked up this server, only when Android did not name the app. It is a guess.
+ */
+data class Conn(
+    val id: Long, val uid: Int, val pkg: String, val appName: String, val time: Long, val endTime: Long?,
+    val protocol: Int, val sport: Int, val daddr: String, val dport: Int, val host: String?, val country: String,
+    val owner: String?, val sent: Long, val received: Long, val status: ConnStatus, val encrypted: Boolean?,
+    val tracker: String?, val blockReason: String?, val preview: String?, val askedBy: String? = null,
+)
+
+/** Saved [names] and [apps] of the same address, and the apps that used the same local port at that time. */
+data class Clues(
+    val names: List<String> = emptyList(), val apps: List<String> = emptyList(), val samePort: List<String> = emptyList(),
+)
+
+data class Decision(val allow: Boolean, val reason: String? = null)
+
+/** [blockTrackers] is the result for this app under the current [AdBlocking]. */
+data class AppInfo(
+    val pkg: String, val uid: Int, val name: String, val system: Boolean, val risk: Risk, val reasons: List<RiskReason>,
+    val countries: List<String>, val trackers: List<String>, val sent: Long, val received: Long, val connections: Int,
+    val unencrypted: Int, val blocked: Boolean, val kept: Boolean, val wifi: Boolean, val mobile: Boolean, val blockTrackers: Boolean,
+    val installed: Boolean = true,
+)
+data class RiskReason(val kind: Kind, val title: String, val detail: String) {
+    enum class Kind { SPYWARE, MALWARE, COUNTRY, UNENCRYPTED, TRACKER, PERMISSION, HIDDEN, SIDELOADED, SCREEN_READER, DEVICE_ADMIN, ADWARE }
+}
+
+data class CountryUse(val code: String, val name: String, val notFree: Boolean, val allowed: Boolean, val apps: Int, val connections: Int, val bytes: Long)
+
+/** [buckets] are 24 slices of 5 minutes, oldest first. */
+data class Totals(val sent: Long, val received: Long, val connections: Int, val blocked: Int, val buckets: List<Bucket>)
+data class Bucket(val bytes: Long, val flaggedBytes: Long)
+
+data class Alert(val id: Long, val time: Long, val severity: Severity, val kind: RiskReason.Kind, val title: String, val detail: String, val pkg: String?, val connId: Long?)
+
+enum class RuleKind { APP, COUNTRY, SERVER, NUMBER, CALL_COUNTRY }
+/** Every rule blocks. [value] is a package, country code, host or IP, or E.164 number. */
+data class Rule(val id: Long, val kind: RuleKind, val value: String, val label: String, val enabled: Boolean)
+
+data class ScanReport(val time: Long, val appsChecked: Int, val checks: List<ScanCheck>, val found: List<AppInfo>)
+data class ScanCheck(val kind: RiskReason.Kind, val title: String, val matches: List<String>)
+
+enum class CallAction { ALLOWED, SPAM, BLOCKED }
+data class CallRecord(val id: Long, val time: Long, val number: String, val country: String, val place: String, val action: CallAction, val note: String?)
+/** [warnOnly] marks lists that are not certain enough to end a call. */
+data class SpamInfo(val reports: Int, val lastReported: String, val source: String, val warnOnly: Boolean = false)
+
+/** One public list that updates itself. [entries] and [updated] are 0 before the first download. */
+data class ListSource(val id: String, val name: String, val purpose: String, val url: String, val license: String, val entries: Int, val updated: Long, val error: String?)

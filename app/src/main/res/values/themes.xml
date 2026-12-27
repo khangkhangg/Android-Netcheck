@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Netcheck" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#131217</item>
+        <item name="android:statusBarColor">#211B33</item>
+    </style>
+</resources>

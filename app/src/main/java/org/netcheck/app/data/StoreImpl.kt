@@ -1,0 +1,710 @@
+package org.netcheck.app.data
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.SQLException
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import android.text.format.Formatter
+import android.util.Log
+import androidx.core.content.FileProvider
+import androidx.core.content.contentValuesOf
+import androidx.core.database.getStringOrNull
+import androidx.core.database.sqlite.transaction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.netcheck.app.core.AdBlocking
+import org.netcheck.app.core.Alert
+import org.netcheck.app.core.Bucket
+import org.netcheck.app.core.Clues
+import org.netcheck.app.core.Conn
+import org.netcheck.app.core.ConnFilter
+import org.netcheck.app.core.ConnKey
+import org.netcheck.app.core.ConnStatus
+import org.netcheck.app.core.CountryUse
+import org.netcheck.app.core.Decision
+import org.netcheck.app.core.Graph
+import org.netcheck.app.core.RiskReason
+import org.netcheck.app.core.RuleKind
+import org.netcheck.app.core.Severity
+import org.netcheck.app.core.Store
+import org.netcheck.app.core.Totals
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
+
+private const val DAY = 86_400_000L
+private const val SLOT = 300_000L
+private const val MINUTE = 60_000L
+private const val CHANNEL = "alerts"
+
+/** Late packets can still belong to a connection this long after it closed. */
+private const val LINGER = 10_000L
+
+/** Apps retry a blocked server many times a second, which counts as one attempt for this long. */
+private const val RETRY = 60_000L
+
+/** The engine drops idle sessions sooner than this. */
+private const val IDLE = 7_200_000L
+
+class StoreImpl(private val context: Context) : Store {
+    private val db = Db(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** One task at a time. Everything below marked "writer" is only used on it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val writer = Dispatchers.IO.limitedParallelism(1)
+    private val queue = Channel<() -> Unit>(Channel.UNLIMITED)
+
+    // Loaded before the first packet, so that no blocked app gets through at start.
+    internal val config = MutableStateFlow(db.config())
+    internal val index = MutableStateFlow<Index?>(null)
+    private val scan = MutableStateFlow<Map<String, List<RiskReason>>>(emptyMap())
+    private val traffic = MutableStateFlow(0)
+    private val alertChanges = MutableStateFlow(0)
+
+    // Writer.
+    private val live = HashMap<ConnKey, Live>()
+    private val dirty = LinkedHashSet<Live>()
+    private val attempts = HashMap<Attempt, Long>()
+    private val seen = HashSet<String>()
+    private val notifications = ArrayList<Alert>()
+    private var newAlerts = false
+    private var slot = Slot()
+    private var trimmed = 0L
+    private var watchingEngine = false
+
+    private data class Attempt(val uid: Int, val daddr: String, val dport: Int)
+
+    private class Live(
+        val key: ConnKey, val uid: Int, val pkg: String, val app: String, val time: Long, val country: String,
+        val notFree: Boolean, val owner: String?, var reason: String?, var status: ConnStatus,
+        val askedBy: String?,
+    ) {
+        var id = 0L
+        var host: String? = null
+        var tracker: String? = null
+        var ended: Long? = null
+        var sent = 0L
+        var received = 0L
+        var encrypted: Boolean? = null
+        var preview: String? = null
+        var touched = time
+        var warnedUnencrypted = false
+        var warnedServer = false
+    }
+
+    private class Slot {
+        var sent = 0L
+        var received = 0L
+        var flagged = 0L
+        var connections = 0
+        var blocked = 0
+    }
+
+    init {
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                val pkg = intent.data?.schemeSpecificPart ?: return
+                val isNew = intent.action == Intent.ACTION_PACKAGE_ADDED && !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                scope.launch(writer) {
+                    if (isNew) appInstalled(pkg)
+                    index.value = loadIndex(context)
+                }
+            }
+        }
+        context.registerReceiver(receiver, filter)
+        scope.launch(writer) {
+            db.writableDatabase.execSQL("UPDATE conn SET status='CLOSED', ended=COALESCE(ended, time) WHERE status='OPEN'")
+            scan.value = db.query("SELECT pkg, kind, title, detail FROM scan") {
+                it.getString(0) to RiskReason(RiskReason.Kind.valueOf(it.getString(1)), it.getString(2), it.getString(3))
+            }.groupBy({ it.first }, { it.second })
+            trim()
+            index.value = loadIndex(context)
+            for (work in queue) {
+                delay(1000)
+                flush(work)
+            }
+        }
+    }
+
+    // Packet thread. These only queue work.
+
+    override fun opened(
+        key: ConnKey, uid: Int, time: Long, host: String?, decision: Decision, askers: Set<Int>,
+    ) = enqueue {
+        val old = live[key]
+        if (old?.status == ConnStatus.OPEN) {
+            if (!decision.allow) stop(old, time, host, decision.reason)
+            return@enqueue
+        }
+        if (!decision.allow) {
+            val attempt = Attempt(uid, key.daddr, key.dport)
+            if (time - (attempts[attempt] ?: 0L) < RETRY) return@enqueue
+            attempts[attempt] = time
+        }
+        val app = appFor(uid)
+        val country = if (isLocal(key.daddr)) UNKNOWN_COUNTRY else Graph.lists.country(key.daddr)
+        val conn = Live(
+            key, uid, app.pkg, app.name, time, country, country != UNKNOWN_COUNTRY && Graph.lists.isNotFree(country),
+            Graph.lists.owner(key.daddr), decision.reason, if (decision.allow) ConnStatus.OPEN else ConnStatus.BLOCKED,
+            askerNames(askers),
+        )
+        conn.host = host
+        conn.tracker = host?.let { Graph.lists.tracker(it) }
+        slot.connections++
+        if (!decision.allow) {
+            conn.ended = time
+            slot.blocked++
+        }
+        live[key] = conn
+        dirty.add(conn)
+    }
+
+    override fun resolved(key: ConnKey, host: String) = change(key) {
+        it.host = host
+        it.tracker = Graph.lists.tracker(host)
+    }
+
+    override fun payload(key: ConnKey, encrypted: Boolean, preview: String?) = change(key) {
+        it.encrypted = encrypted
+        it.preview = preview
+    }
+
+    override fun usage(key: ConnKey, sent: Long, received: Long, closed: Boolean) = change(key) {
+        val moreSent = (sent - it.sent).coerceAtLeast(0)
+        val moreReceived = (received - it.received).coerceAtLeast(0)
+        it.sent += moreSent
+        it.received += moreReceived
+        slot.sent += moreSent
+        slot.received += moreReceived
+        if (it.notFree) slot.flagged += moreSent + moreReceived
+        if (closed) close(it, System.currentTimeMillis())
+    }
+
+    /** DNS questions come without an app, so the alert has none. */
+    internal fun badDomain(name: String, list: String) = enqueue {
+        alert(Severity.HIGH, RiskReason.Kind.MALWARE, "Blocked a known bad server", "$name, on the list $list", null, null)
+    }
+
+    private fun enqueue(work: () -> Unit) {
+        queue.trySend(work)
+    }
+
+    private fun change(key: ConnKey, update: (Live) -> Unit) = enqueue {
+        val conn = live[key]
+        if (conn != null) {
+            update(conn)
+            conn.touched = System.currentTimeMillis()
+            dirty.add(conn)
+        }
+    }
+
+    // Writer.
+
+    /** A rule or the server name ended a connection that was already open. */
+    private fun stop(conn: Live, time: Long, host: String?, reason: String?) {
+        conn.status = ConnStatus.BLOCKED
+        conn.reason = reason
+        conn.ended = time
+        conn.touched = time
+        if (host != null) {
+            conn.host = host
+            conn.tracker = Graph.lists.tracker(host)
+        }
+        attempts[Attempt(conn.uid, conn.key.daddr, conn.key.dport)] = time
+        slot.blocked++
+        dirty.add(conn)
+    }
+
+    private fun close(conn: Live, time: Long) {
+        if (conn.status != ConnStatus.OPEN) return
+        conn.status = ConnStatus.CLOSED
+        conn.ended = time
+        dirty.add(conn)
+    }
+
+    private fun flush(oldest: () -> Unit) {
+        watchEngine()
+        val now = System.currentTimeMillis()
+        try {
+            db.writableDatabase.transaction {
+                var work: (() -> Unit)? = oldest
+                while (work != null) {
+                    work()
+                    work = queue.tryReceive().getOrNull()
+                }
+                // Some sessions end without a last report from the engine.
+                live.values.forEach { if (now - it.touched > IDLE) close(it, it.touched) }
+                dirty.forEach { save(this, it) }
+                saveSlot(this, now / SLOT)
+            }
+            live.values.removeIf { it.status != ConnStatus.OPEN && now - it.touched > LINGER }
+            attempts.values.removeIf { now - it > RETRY }
+            if (now - trimmed > DAY) trim()
+        } catch (e: SQLException) {
+            Log.e("Netcheck", "Could not save connections", e)
+            live.clear()
+            attempts.clear()
+            notifications.clear()
+        }
+        dirty.clear()
+        slot = Slot()
+        postNotifications()
+        traffic.update { it + 1 }
+    }
+
+    private fun save(sql: SQLiteDatabase, c: Live) {
+        val values = contentValuesOf(
+            "host" to c.host, "tracker" to c.tracker, "ended" to c.ended, "sent" to c.sent, "received" to c.received,
+            "status" to c.status.name, "reason" to c.reason, "encrypted" to c.encrypted, "preview" to c.preview,
+        )
+        if (c.id != 0L) {
+            sql.update("conn", values, "id=?", arrayOf(c.id.toString()))
+        } else {
+            values.putAll(
+                contentValuesOf(
+                    "uid" to c.uid, "pkg" to c.pkg, "app" to c.app, "time" to c.time, "protocol" to c.key.protocol,
+                    "sport" to c.key.sport, "daddr" to c.key.daddr, "dport" to c.key.dport, "country" to c.country,
+                    "owner" to c.owner, "not_free" to c.notFree, "asked_by" to c.askedBy,
+                ),
+            )
+            c.id = sql.insertOrThrow("conn", null, values)
+            if (c.status != ConnStatus.BLOCKED) alertFirstContact(c)
+        }
+        if (c.reason?.startsWith(BAD_SERVER) == true && !c.warnedServer) {
+            c.warnedServer = true
+            alert(Severity.HIGH, RiskReason.Kind.MALWARE, "Blocked a known bad server", "From ${c.app}: ${c.host ?: c.key.daddr}", c.pkg, c.id)
+        }
+        if (c.encrypted == false && c.notFree && !c.warnedUnencrypted) {
+            c.warnedUnencrypted = true
+            alert(
+                Severity.HIGH, RiskReason.Kind.UNENCRYPTED, "${c.app} sent unencrypted data",
+                "To ${c.host ?: c.key.daddr} in ${Graph.lists.countryName(c.country)}", c.pkg, c.id,
+            )
+        }
+    }
+
+    private fun alertFirstContact(c: Live) {
+        if (c.country == UNKNOWN_COUNTRY || !seen.add("${c.pkg} ${c.country}")) return
+        if (db.exists("SELECT 1 FROM conn WHERE pkg=? AND country=? AND status<>'BLOCKED' AND id<? LIMIT 1", c.pkg, c.country, c.id)) return
+        val name = Graph.lists.countryName(c.country)
+        if (c.notFree) {
+            alert(Severity.HIGH, RiskReason.Kind.COUNTRY, "${c.app} reached $name", "First time. $name is rated not free", c.pkg, c.id)
+        } else if (db.exists("SELECT 1 FROM conn WHERE pkg=? AND time<? LIMIT 1", c.pkg, c.time - DAY)) {
+            // Without a day of history every country would be new.
+            alert(Severity.WATCH, RiskReason.Kind.COUNTRY, "${c.app} reached a new country", "$name, first time", c.pkg, c.id)
+        }
+    }
+
+    private fun saveSlot(sql: SQLiteDatabase, id: Long) {
+        sql.execSQL("INSERT OR IGNORE INTO slot(slot) VALUES(?)", arrayOf<Any>(id))
+        sql.execSQL(
+            "UPDATE slot SET sent=sent+?, received=received+?, flagged=flagged+?, connections=connections+?, blocked=blocked+? WHERE slot=?",
+            arrayOf<Any>(slot.sent, slot.received, slot.flagged, slot.connections, slot.blocked, id),
+        )
+    }
+
+    private fun trim() {
+        trimmed = System.currentTimeMillis()
+        val oldest = trimmed - Graph.settings.state.value.keepDays * DAY
+        db.writableDatabase.transaction {
+            execSQL("DELETE FROM conn WHERE time<?", arrayOf<Any>(oldest))
+            execSQL("DELETE FROM alert WHERE time<?", arrayOf<Any>(oldest))
+            execSQL("DELETE FROM slot WHERE slot<?", arrayOf<Any>(oldest / SLOT))
+        }
+    }
+
+    /** Started late because the engine is created after the store. */
+    private fun watchEngine() {
+        if (watchingEngine) return
+        watchingEngine = true
+        scope.launch {
+            Graph.engine.running.drop(1).collect { running ->
+                if (!running) enqueue { live.values.forEach { close(it, System.currentTimeMillis()) } }
+            }
+        }
+    }
+
+    private fun appFor(uid: Int): Installed = when (val key = uidKey(uid)) {
+        -1 -> Installed(UNKNOWN_PKG, -1, "Unknown app", false)
+        SYSTEM_UID -> Installed(SYSTEM_PKG, SYSTEM_UID, "Android system", true)
+        else -> index.value?.byUid?.get(key)
+            ?: context.packageManager.getPackagesForUid(key)?.minOrNull()?.let { loadApp(context, it) }
+            ?: Installed("uid:$uid", uid, "Uninstalled app $uid", false)
+    }
+
+    /** More than 3 apps say nothing about which one it was. */
+    private fun askerNames(uids: Set<Int>): String? = uids.map { appFor(it).name }.distinct()
+        .takeIf { it.size in 1..3 }?.joinToString(" or ")
+
+    private fun appInstalled(pkg: String) {
+        val name = loadApp(context, pkg)?.name ?: return
+        val prefs = Graph.settings.state.value
+        if (prefs.blockNewApps) {
+            putRule(RuleKind.APP, pkg, name)
+            config.value = db.config()
+        }
+        // shortcut: no alert kind exists for new apps, replace SIDELOADED when Models.kt gets one.
+        alert(
+            Severity.WATCH, RiskReason.Kind.SIDELOADED, "New app installed: $name",
+            if (prefs.blockNewApps) "Blocked until you allow it" else "Not blocked", pkg, null, prefs.notifyNewApps,
+        )
+        postNotifications()
+    }
+
+    private fun mayNotify(severity: Severity, kind: RiskReason.Kind): Boolean {
+        val prefs = Graph.settings.state.value
+        return severity == Severity.HIGH && if (kind == RiskReason.Kind.COUNTRY) prefs.notifyCountries else prefs.notifyHighRisk
+    }
+
+    /** At most one per app and cause per day. The title is the cause. */
+    private fun alert(
+        severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long?,
+        notify: Boolean = mayNotify(severity, kind),
+    ) {
+        val repeat = db.exists(
+            "SELECT 1 FROM alert WHERE time>=? AND kind=? AND title=? AND COALESCE(pkg, detail)=? LIMIT 1",
+            today(), kind.name, title, pkg ?: detail,
+        )
+        if (repeat) return
+        val now = System.currentTimeMillis()
+        val id = db.writableDatabase.insertOrThrow(
+            "alert", null,
+            contentValuesOf(
+                "time" to now, "severity" to severity.name, "kind" to kind.name, "title" to title, "detail" to detail,
+                "pkg" to pkg, "conn" to connId,
+            ),
+        )
+        if (notify) notifications.add(Alert(id, now, severity, kind, title, detail, pkg, connId))
+        newAlerts = true
+    }
+
+    /** Call after the transaction, because readers only see saved alerts. */
+    private fun postNotifications() {
+        if (newAlerts) {
+            newAlerts = false
+            alertChanges.update { it + 1 }
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (notifications.isNotEmpty() && manager.areNotificationsEnabled()) {
+            val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE) }
+            notifications.forEach {
+                manager.notify(
+                    CHANNEL, it.id.toInt(),
+                    Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_warning)
+                        .setContentTitle(it.title).setContentText(it.detail).setContentIntent(open).setAutoCancel(true).build(),
+                )
+            }
+        }
+        notifications.clear()
+    }
+
+    private fun putRule(kind: RuleKind, value: String, label: String) {
+        db.writableDatabase.insertWithOnConflict(
+            "rule", null, contentValuesOf("kind" to kind.name, "value" to value, "label" to label, "enabled" to true),
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    // Reads. Traffic refreshes at most once a second because flush waits that long.
+
+    private val uses = traffic.map {
+        db.query(
+            """SELECT pkg, country, tracker, status, COUNT(*), SUM(sent), SUM(received), SUM(encrypted=0)
+               FROM conn GROUP BY pkg, country, tracker, status""",
+        ) {
+            Use(
+                it.getString(0), it.getString(1), it.getStringOrNull(2), it.getString(3) == ConnStatus.BLOCKED.name,
+                it.getInt(4), it.getLong(5), it.getLong(6), it.getInt(7),
+            )
+        }
+    }.shared()
+
+    override val totals: Flow<Totals> = traffic.map {
+        val now = System.currentTimeMillis() / SLOT
+        val day = db.query("SELECT SUM(sent), SUM(received), SUM(connections), SUM(blocked) FROM slot WHERE slot>=?", today() / SLOT) {
+            longArrayOf(it.getLong(0), it.getLong(1), it.getLong(2), it.getLong(3))
+        }.first()
+        val buckets = db.query("SELECT slot, sent+received, flagged FROM slot WHERE slot>?", now - 24) {
+            it.getLong(0) to Bucket(it.getLong(1), it.getLong(2))
+        }.toMap()
+        Totals(day[0], day[1], day[2].toInt(), day[3].toInt(), (now - 23..now).map { buckets[it] ?: Bucket(0, 0) })
+    }.shared()
+
+    override val apps = combine(
+        uses, config, scan, index.filterNotNull(), Graph.settings.state.map { it.adBlocking }.distinctUntilChanged(),
+    ) { uses, config, scan, index, adBlocking ->
+        buildApps(
+            uses, config, adBlocking, scan, index, { storedApp(it) }, { Graph.lists.isNotFree(it) }, { Graph.lists.countryName(it) },
+            { Formatter.formatShortFileSize(context, it) },
+        )
+    }.shared()
+
+    override val countries = combine(uses, config) { uses, config ->
+        val used = uses.groupBy { it.country }
+        val blocked = config.rules.filter { it.enabled && it.kind == RuleKind.COUNTRY }.map { it.value }.toSet()
+        (Locale.getISOCountries().filter { Graph.lists.isNotFree(it) } + used.keys + blocked).distinct().map { code ->
+            val own = used[code].orEmpty()
+            CountryUse(
+                code, Graph.lists.countryName(code), Graph.lists.isNotFree(code), code !in blocked,
+                own.distinctBy { it.pkg }.size, own.sumOf { it.connections }, own.sumOf { it.sent + it.received },
+            )
+        }.sortedWith(compareByDescending<CountryUse> { it.bytes }.thenByDescending { it.connections }.thenBy { it.allowed }.thenBy { it.code != "CN" }.thenBy { it.name })
+    }.shared()
+
+    override val alerts = alertChanges.map {
+        db.query("SELECT id, time, severity, kind, title, detail, pkg, conn FROM alert ORDER BY time DESC, id DESC LIMIT 500") {
+            Alert(
+                it.getLong(0), it.getLong(1), Severity.valueOf(it.getString(2)), RiskReason.Kind.valueOf(it.getString(3)),
+                it.getString(4), it.getString(5), it.getStringOrNull(6), if (it.isNull(7)) null else it.getLong(7),
+            )
+        }
+    }.shared()
+
+    override val rules = config.map { it.rules }.distinctUntilChanged()
+
+    override fun connections(query: String, filter: ConnFilter, pkg: String?, limit: Int): Flow<List<Conn>> {
+        val where = ArrayList<String>()
+        val args = ArrayList<Any>()
+        when (filter) {
+            ConnFilter.ALL -> Unit
+            ConnFilter.UNENCRYPTED -> where.add("encrypted=0")
+            ConnFilter.BLOCKED -> where.add("status='BLOCKED'")
+            ConnFilter.NOT_FREE -> where.add("not_free=1")
+        }
+        if (pkg != null) {
+            where.add("pkg=?")
+            args.add(pkg)
+        }
+        val text = query.trim()
+        if (text.isNotEmpty()) {
+            val columns = listOf("app", "host", "daddr", "owner", "tracker")
+            val codes = Locale.getISOCountries().filter {
+                it.equals(text, true) || Graph.lists.countryName(it).contains(text, true)
+            }
+            val tests = columns.map { "$it LIKE ? ESCAPE '\\'" } + "country IN (${codes.joinToString { "?" }})"
+            where.add(tests.joinToString(" OR ", "(", ")"))
+            columns.forEach { _ -> args.add(likeContains(text)) }
+            args.addAll(codes)
+        }
+        args.add(limit)
+        val sql = "SELECT $CONN_COLUMNS FROM conn" + (if (where.isEmpty()) "" else where.joinToString(" AND ", " WHERE ")) +
+            " ORDER BY time DESC, id DESC LIMIT ?"
+        return traffic.map { db.query(sql, *args.toTypedArray()) { it.toConn() } }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    }
+
+    override fun connection(id: Long): Flow<Conn?> = traffic.map {
+        db.query("SELECT $CONN_COLUMNS FROM conn WHERE id=?", id) { it.toConn() }.firstOrNull()
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    override suspend fun clues(conn: Conn): Clues = withContext(Dispatchers.IO) {
+        Clues(
+            names = db.query(
+                "SELECT host FROM conn WHERE daddr=? AND host IS NOT NULL GROUP BY host ORDER BY MAX(time) DESC LIMIT 5",
+                conn.daddr,
+            ) { it.getString(0) },
+            apps = db.query(
+                "SELECT app FROM conn WHERE daddr=? AND uid>=0 GROUP BY pkg ORDER BY COUNT(*) DESC LIMIT 5", conn.daddr,
+            ) { it.getString(0) },
+            // Apps can share a TCP port when the servers differ, so only UDP is a clue.
+            samePort = if (conn.protocol != 17) emptyList() else db.query(
+                """SELECT DISTINCT app FROM conn WHERE protocol=17 AND sport=? AND uid>=0
+                    AND time<=? AND (ended IS NULL OR ended>=?)""",
+                conn.sport, conn.time + MINUTE, conn.time - MINUTE,
+            ) { it.getString(0) },
+        )
+    }
+
+    private fun <T> Flow<T>.shared(): Flow<T> =
+        distinctUntilChanged().flowOn(Dispatchers.IO).shareIn(scope, SharingStarted.WhileSubscribed(5000), 1)
+
+    private fun storedApp(pkg: String): Pair<Int, String>? =
+        db.query("SELECT uid, app FROM conn WHERE pkg=? ORDER BY time DESC LIMIT 1", pkg) { it.getInt(0) to it.getString(1) }.firstOrNull()
+
+    // Edits by the user.
+
+    private suspend fun edit(block: () -> Unit) {
+        withContext(writer) {
+            block()
+            config.value = db.config()
+        }
+    }
+
+    private fun choose(pkgs: List<String>, change: (AppChoice) -> AppChoice) = pkgs.forEach {
+        val new = change(config.value.apps[it] ?: AppChoice())
+        db.writableDatabase.replaceOrThrow(
+            "app", null,
+            contentValuesOf("pkg" to it, "wifi" to new.wifi, "mobile" to new.mobile, "trackers" to new.blockTrackers, "kept" to new.kept,
+                "ads_allowed" to new.allowAds),
+        )
+    }
+
+    override suspend fun setAppBlocked(pkg: String, blocked: Boolean) = edit { putBlock(pkg, blocked) }
+
+    private fun putBlock(pkg: String, blocked: Boolean) {
+        val all = siblings(context, pkg)
+        if (blocked) {
+            val target = if (pkg in all) pkg else all.first()
+            putRule(RuleKind.APP, target, index.value?.byPkg?.get(target)?.name ?: storedApp(target)?.second ?: target)
+        } else {
+            (all + pkg).forEach { db.writableDatabase.delete("rule", "kind='APP' AND value=?", arrayOf(it)) }
+        }
+    }
+
+    override suspend fun setAppNetwork(pkg: String, wifi: Boolean, mobile: Boolean) = edit {
+        // Off for both is the same as a blocked app, so unblocking turns both on again.
+        val blocked = !wifi && !mobile
+        putBlock(pkg, blocked)
+        choose(siblings(context, pkg)) { it.copy(wifi = wifi || blocked, mobile = mobile || blocked) }
+    }
+
+    override suspend fun setBlockTrackers(pkg: String, block: Boolean) {
+        val mode = Graph.settings.state.value.adBlocking
+        val turnOn = block && mode == AdBlocking.OFF
+        edit {
+            // Apps chosen before ad blocking was turned off must not come back with this one.
+            if (turnOn) db.writableDatabase.execSQL("UPDATE app SET trackers=0")
+            choose(siblings(context, pkg)) {
+                if (mode == AdBlocking.ALL) it.copy(allowAds = !block) else it.copy(blockTrackers = block)
+            }
+        }
+        if (turnOn) Graph.settings.update { it.copy(adBlocking = AdBlocking.CHOSEN) }
+    }
+
+    override suspend fun setKept(pkg: String, kept: Boolean) = edit { choose(listOf(pkg)) { it.copy(kept = kept) } }
+
+    override suspend fun setCountryAllowed(code: String, allowed: Boolean) {
+        if (allowed) {
+            edit { db.writableDatabase.delete("rule", "kind='COUNTRY' AND value=?", arrayOf(code.uppercase())) }
+        } else {
+            addRule(RuleKind.COUNTRY, code, "")
+        }
+    }
+
+    override suspend fun addRule(kind: RuleKind, value: String, label: String) {
+        val clean = when (kind) {
+            RuleKind.COUNTRY, RuleKind.CALL_COUNTRY -> value.trim().uppercase()
+            RuleKind.SERVER -> value.trim().lowercase().removePrefix("*.").trim('.')
+            RuleKind.APP, RuleKind.NUMBER -> value.trim()
+        }
+        if (clean.isEmpty() || clean == UNKNOWN_COUNTRY) return
+        val name = label.ifBlank { if (kind == RuleKind.COUNTRY || kind == RuleKind.CALL_COUNTRY) Graph.lists.countryName(clean) else clean }
+        edit { putRule(kind, clean, name) }
+    }
+
+    override suspend fun blockNumbers(numbers: Collection<String>) = edit {
+        db.writableDatabase.transaction { numbers.forEach { putRule(RuleKind.NUMBER, it, it) } }
+    }
+
+    override suspend fun setRuleEnabled(id: Long, enabled: Boolean) = edit {
+        db.writableDatabase.update("rule", contentValuesOf("enabled" to enabled), "id=?", arrayOf(id.toString()))
+    }
+
+    override suspend fun deleteRule(id: Long) = edit { db.writableDatabase.delete("rule", "id=?", arrayOf(id.toString())) }
+
+    override suspend fun addAlert(severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long?) {
+        withContext(writer) {
+            alert(severity, kind, title, detail, pkg, connId)
+            postNotifications()
+        }
+    }
+
+    override suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>) {
+        withContext(writer) {
+            db.writableDatabase.transaction {
+                delete("scan", null, null)
+                reasons.forEach { (pkg, list) ->
+                    list.forEach {
+                        insertOrThrow("scan", null, contentValuesOf("pkg" to pkg, "kind" to it.kind.name, "title" to it.title, "detail" to it.detail))
+                    }
+                }
+            }
+            scan.value = reasons.filterValues { it.isNotEmpty() }
+        }
+    }
+
+    override suspend fun clearHistory() {
+        withContext(writer) {
+            while (queue.tryReceive().isSuccess) Unit
+            live.clear()
+            attempts.clear()
+            seen.clear()
+            db.writableDatabase.transaction {
+                delete("conn", null, null)
+                delete("slot", null, null)
+                delete("alert", null, null)
+            }
+            // Shared copies hold the same records. A running recording is still being written.
+            File(context.cacheDir, "export").listFiles()
+                ?.filter { it.extension == "csv" || !Graph.engine.recordingPcap.value }?.forEach { it.delete() }
+            traffic.update { it + 1 }
+            alertChanges.update { it + 1 }
+        }
+    }
+
+    override suspend fun exportCsv(context: Context): Uri = withContext(Dispatchers.IO) {
+        val file = File(context.cacheDir, "export").apply { mkdirs() }.resolve("netcheck-connections.csv")
+        file.bufferedWriter().use { out ->
+            out.write(
+                csvLine(
+                    listOf(
+                        "Time", "App", "Package", "Protocol", "Server", "Address", "Port", "Country", "Owner", "Sent bytes",
+                        "Received bytes", "Status", "Encrypted", "Tracker", "Block reason",
+                    ),
+                ),
+            )
+            db.readableDatabase.rawQuery("SELECT $CONN_COLUMNS FROM conn ORDER BY time DESC, id DESC", null).use { rows ->
+                while (rows.moveToNext()) out.write(csvLine(rows.toConn().cells()))
+            }
+        }
+        FileProvider.getUriForFile(context, "org.netcheck.app.files", file)
+    }
+
+    private fun Conn.cells(): List<Any?> = listOf(
+        Instant.ofEpochMilli(time), appName, pkg,
+        when (protocol) {
+            6 -> "TCP"
+            17 -> "UDP"
+            1, 58 -> "ICMP"
+            else -> protocol
+        },
+        host, daddr, dport, country, owner, sent, received, status, encrypted?.let { if (it) "Yes" else "No" }, tracker, blockReason,
+    )
+
+    private fun today() = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+}

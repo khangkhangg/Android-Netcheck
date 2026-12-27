@@ -1,0 +1,9 @@
+.gradle/
+build/
+.cxx/
+.kotlin/
+docs/mockup/
+local.properties
+*.apk
+*.keystore
+signing.properties

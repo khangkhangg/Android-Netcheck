@@ -1,0 +1,124 @@
+package org.netcheck.app.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.netcheck.app.core.AdBlocking
+import org.netcheck.app.core.ListSource
+import org.netcheck.app.core.Lists
+import org.netcheck.app.core.Risk
+import org.netcheck.app.core.RiskReason
+import org.netcheck.app.core.SpamInfo
+
+private object FakeLists : Lists {
+    override val sources = MutableStateFlow(emptyList<ListSource>())
+    override val updating = MutableStateFlow(false)
+    override fun start(context: Context) = Unit
+    override suspend fun updateNow() = Unit
+    override fun country(ip: String) = if (ip == "9.9.9.9") "??" else "CN"
+    override fun owner(ip: String): String? = null
+    override fun tracker(host: String) = "Ads".takeIf { host == "ads.example.com" }
+    override fun badServer(hostOrIp: String) = if (hostOrIp == "family.example.com") "FamilyTool (watchware)" else "List".takeIf { hostOrIp == "ads.example.com" || hostOrIp == "192.168.1.1" }
+    override fun isNotFree(country: String) = country == "CN"
+    override fun countryName(country: String) = country
+    override fun spywareApp(pkg: String, certificates: List<String>): String? = null
+    override fun malwareFile(sha256: String): String? = null
+    override fun trackerLibrary(className: String): String? = null
+    override fun spam(e164: String): SpamInfo? = null
+}
+
+class DataTest {
+    private val all = Rules(
+        ownUid = 10001, blockMalware = true, blockTrackers = true, blockUnencrypted = true, blockedUids = setOf(10002),
+        noWifiUids = setOf(10002, 10003), noMobileUids = setOf(10004), countries = mapOf("CN" to "China"), servers = setOf("example.com"),
+    )
+
+    private fun Rules.reason(
+        uid: Int = 10005, ip: String = "1.2.3.4", port: Int = 80, host: String? = "ads.example.com", wifi: Boolean = true,
+    ) = decide(uid, ip, port, host, wifi, FakeLists).reason
+
+    @Test fun familyTrackingServersAreNotBlocked() =
+        assertNull(Rules(ownUid = 1, blockMalware = true).reason(host = "family.example.com"))
+
+    @Test fun policyOrder() {
+        assertNull(all.reason(uid = 10001))
+        assertNull(all.copy(blockingOn = false).reason(uid = 10002))
+        assertEquals("App is blocked", all.reason(uid = 10002, port = 53))
+        assertEquals("App is blocked", all.reason(uid = 10002))
+        assertEquals("App is blocked on Wi-Fi", all.reason(uid = 10003))
+        assertEquals("App is blocked on mobile data", all.reason(uid = 10004, wifi = false))
+        assertEquals("Country is blocked: China", all.reason())
+        assertEquals("Server is blocked: example.com", all.reason(ip = "9.9.9.9"))
+        val noServer = all.copy(countries = emptyMap(), servers = emptySet())
+        assertEquals("Known bad server: List", noServer.reason())
+        val noMalware = noServer.copy(blockMalware = false)
+        assertEquals("Ad or tracker: Ads", noMalware.reason())
+        val noTrackers = noMalware.copy(blockTrackers = false)
+        assertEquals("Unencrypted connection", noTrackers.reason())
+        assertNull(noTrackers.reason(port = 443))
+        assertEquals("Ad or tracker: Ads", noTrackers.copy(trackerExceptionUids = setOf(10005)).reason(port = 443))
+    }
+
+    @Test fun adBlockingPerApp() {
+        val chosen = AppChoice(blockTrackers = true)
+        val allowed = AppChoice(allowAds = true)
+        fun blocked(mode: AdBlocking) = listOf(AppChoice(), chosen, allowed).map { it.blocksAds(mode) }
+        assertEquals(listOf(false, false, false), blocked(AdBlocking.OFF))
+        assertEquals(listOf(true, true, false), blocked(AdBlocking.ALL))
+        assertEquals(listOf(false, true, false), blocked(AdBlocking.CHOSEN))
+
+        val off = Rules(ownUid = 1)
+        assertNull(off.reason())
+        assertFalse(off.blockTrackerDns)
+        val everyApp = off.copy(blockTrackers = true)
+        assertEquals("Ad or tracker: Ads", everyApp.reason())
+        assertTrue(everyApp.blockTrackerDns)
+        val oneAllowed = everyApp.copy(trackerExceptionUids = setOf(10005))
+        assertNull(oneAllowed.reason())
+        assertEquals("Ad or tracker: Ads", oneAllowed.reason(uid = 10006))
+        assertFalse(oneAllowed.blockTrackerDns)
+        val oneChosen = off.copy(trackerExceptionUids = setOf(10005))
+        assertEquals("Ad or tracker: Ads", oneChosen.reason())
+        assertNull(oneChosen.reason(uid = 10006))
+        assertFalse(oneChosen.blockTrackerDns)
+    }
+
+    @Test fun localAddressesSkipCountryAndIpLists() {
+        assertNull(all.reason(ip = "192.168.1.1", port = 443, host = null))
+        listOf("10.0.0.1", "172.31.0.1", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:192.168.0.1").forEach { assertTrue(it, isLocal(it)) }
+        listOf("172.32.0.1", "8.8.8.8", "2001:db8::1", "::ffff:8.8.8.8").forEach { assertFalse(it, isLocal(it)) }
+    }
+
+    @Test fun serverRuleCoversSubdomainsOnly() {
+        val servers = setOf("example.com")
+        assertEquals("example.com", matchServer("example.com", servers))
+        assertEquals("example.com", matchServer("A.b.Example.com.", servers))
+        assertNull(matchServer("notexample.com", servers))
+        assertNull(matchServer("com", servers))
+    }
+
+    @Test fun csvStopsFormulasAndQuotes() {
+        listOf("=1", "+1", "-1", "@a").forEach { assertEquals("'$it", csvCell(it)) }
+        assertEquals("\"'=A(\"\"x\"\",1)\"", csvCell("=A(\"x\",1)"))
+        assertEquals("plain,,\"a\nb\"\r\n", csvLine(listOf("plain", null, "a\nb")))
+    }
+
+    @Test fun likeSearchTreatsWildcardsAsText() = assertEquals("%50\\%\\_\\\\%", likeContains("50%_\\"))
+
+    @Test fun riskFromTrafficAndScannerTrackers() {
+        fun risk(country: String, blocked: Boolean = false, unencrypted: Int = 0, libraries: String = ""): Risk {
+            val uses = listOf(Use("a", country, "Ads", blocked, 1, if (blocked) 0 else 5, 5, unencrypted))
+            val trackers = mergeTrackers(uses, listOf(RiskReason(RiskReason.Kind.TRACKER, "Trackers", libraries)))
+            return riskOf(trafficReasons(uses, trackers, { it == "CN" }, { it }, { "$it B" }))
+        }
+        assertEquals(Risk.HIGH, risk("CN"))
+        assertEquals(Risk.NONE, risk("CN", blocked = true))
+        assertEquals(Risk.WATCH, risk("US", unencrypted = 1))
+        assertEquals(Risk.NONE, risk("US", libraries = "ads, B"))
+        assertEquals(Risk.WATCH, risk("US", libraries = "B, C"))
+    }
+}

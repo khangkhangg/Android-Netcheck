@@ -1,0 +1,394 @@
+package eu.faircode.netguard
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.VpnService
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import android.util.LruCache
+import java.io.File
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import org.netcheck.app.core.ConnKey
+import org.netcheck.app.core.Graph
+import org.netcheck.app.engine.EngineImpl
+import org.netcheck.app.engine.httpPreview
+
+/**
+ * The VPN that carries traffic to the C engine. Modeled on NetGuard's ServiceSinkhole, GPLv3.
+ * The C code looks up this class and its private callbacks by name.
+ * Starts, stops and restarts run on the main thread. Callbacks run on the tunnel thread.
+ */
+@Suppress("unused", "FunctionName")
+class ServiceSinkhole : VpnService() {
+    private external fun jni_init(sdk: Int): Long
+    private external fun jni_start(context: Long, loglevel: Int)
+    private external fun jni_run(context: Long, tun: Int, fwd53: Boolean, rcode: Int)
+    private external fun jni_stop(context: Long)
+    private external fun jni_clear(context: Long)
+    private external fun jni_recheck(context: Long)
+    private external fun jni_get_mtu(): Int
+    private external fun jni_pcap(name: String?, recordSize: Int, fileSize: Int)
+    private external fun jni_done(context: Long)
+
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = MainScope()
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+
+    private var native = 0L
+    private var vpn: ParcelFileDescriptor? = null
+    private var tunnelThread: Thread? = null
+    private var network: Network? = null
+    private var properties: LinkProperties? = null
+    @Volatile private var dnsServers = emptySet<String>()
+
+    /** Address to name, stored once per app ("uid address") and once for all apps ("address"). */
+    private val names = LruCache<String, String>(16384)
+    /** Address to the uids that looked it up, with the time. Only explains a connection, never blocks one. */
+    private val askers = LruCache<String, Map<Int, Long>>(4096)
+    private val serverNames = LruCache<ConnKey, String>(2048)
+    private val reported = LruCache<ConnKey, Pair<Long, Boolean>>(4096)
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLinkPropertiesChanged(changed: Network, new: LinkProperties) {
+            val reconnect = changed != network || dnsOf(new) != dnsServers
+            network = changed
+            properties = new
+            if (vpn != null && reconnect) connect()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        native = jni_init(Build.VERSION.SDK_INT)
+        instance = this
+        EngineImpl.pcapFile?.let(::startPcap)
+        notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Protection status", NotificationManager.IMPORTANCE_LOW))
+        connectivity.registerDefaultNetworkCallback(networkCallback, main)
+        scope.launch {
+            Graph.settings.state.map { it.watchOnly }.distinctUntilChanged().drop(1)
+                .collect { if (vpn != null) connect() }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            shutdown()
+            return START_NOT_STICKY
+        }
+        notifications.cancel(NOTIFY_STOPPED)
+        startForeground(NOTIFY_RUNNING, runningNotification())
+        if (vpn == null) {
+            network = connectivity.activeNetwork
+            properties = connectivity.getLinkProperties(network)
+            connect()
+        }
+        return if (vpn == null) START_NOT_STICKY else START_STICKY
+    }
+
+    override fun onRevoke() {
+        main.post { fail("Android gave the VPN to another app or turned it off") }
+    }
+
+    override fun onDestroy() {
+        instance = null
+        scope.cancel()
+        connectivity.unregisterNetworkCallback(networkCallback)
+        shutdown()
+        jni_pcap(null, 0, 0)
+        jni_done(native)
+        super.onDestroy()
+    }
+
+    fun stop() {
+        main.post { shutdown() }
+    }
+
+    fun recheck() {
+        main.post { if (tunnelThread != null) jni_recheck(native) }
+    }
+
+    fun startPcap(file: File) = jni_pcap(file.path, 65535, 64 * 1024 * 1024)
+
+    fun stopPcap() = jni_pcap(null, 0, 0)
+
+    private fun connect() {
+        val old = vpn
+        stopTunnel()
+        // The new interface opens before the old one closes, so no traffic leaves unchecked.
+        val next = try {
+            establishVpn()
+        } catch (e: Exception) {
+            Log.e(TAG, "VPN setup failed", e)
+            null
+        }
+        old?.close()
+        vpn = next
+        if (next == null) {
+            fail("The VPN could not start")
+            return
+        }
+
+        val fd = next.fd
+        jni_start(native, Log.ERROR)
+        lateinit var thread: Thread
+        thread = Thread({
+            jni_run(native, fd, true, DNS_NXDOMAIN)
+            main.post { if (tunnelThread === thread) fail("The traffic engine stopped") }
+        }, "netcheck-tunnel")
+        tunnelThread = thread
+        thread.start()
+
+        if (!EngineImpl.running.value) {
+            EngineImpl.startedAt.value = System.currentTimeMillis()
+            EngineImpl.running.value = true
+        }
+    }
+
+    private fun stopTunnel() {
+        val thread = tunnelThread ?: return
+        tunnelThread = null
+        jni_stop(native)
+        thread.join()
+        jni_clear(native)
+    }
+
+    private fun shutdown() {
+        stopTunnel()
+        vpn?.close()
+        vpn = null
+        EngineImpl.running.value = false
+        EngineImpl.startedAt.value = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Closing the VPN gives apps their normal internet back, and the notification tells the user. */
+    private fun fail(reason: String) {
+        shutdown()
+        notifications.notify(NOTIFY_STOPPED, Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Netcheck stopped")
+            .setContentText("$reason. Your internet works, but it is not checked.")
+            .setContentIntent(openApp())
+            .setAutoCancel(true)
+            .build())
+    }
+
+    private fun runningNotification(): Notification {
+        val stop = PendingIntent.getService(this, 0,
+            Intent(this, ServiceSinkhole::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Netcheck is checking your traffic")
+            .setContentIntent(openApp())
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+    }
+
+    private fun openApp(): PendingIntent? =
+        packageManager.getLaunchIntentForPackage(packageName)
+            ?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE) }
+
+    private fun establishVpn(): ParcelFileDescriptor? {
+        dnsServers = dnsOf(properties)
+
+        val builder = Builder()
+            .setSession("Netcheck")
+            .setMtu(jni_get_mtu())
+            .setMetered(false)
+            .addAddress("10.215.173.1", 32)
+            .addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
+            .addRoute("2000::", 3) // public IPv6 only
+            .addRoute("64:ff9b::", 96) // IPv4 servers on IPv6-only networks (NAT64)
+        openApp()?.let(builder::setConfigureIntent)
+        properties?.domains?.let(builder::addSearchDomain)
+        addPublicRoutes(builder, 0, 0)
+        for (dns in dnsServers) {
+            builder.addDnsServer(dns)
+            builder.addRoute(dns, if (':' in dns) 128 else 32) // the router is often the DNS server
+        }
+
+        val watched = Graph.settings.state.value.watchOnly.filter { it != packageName }.count {
+            try {
+                builder.addAllowedApplication(it)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
+        // Android accepts either an allow list or a deny list. An allow list already leaves this app out.
+        if (watched == 0) builder.addDisallowedApplication(packageName)
+        return builder.establish()
+    }
+
+    /** Routes all IPv4 except [LOCAL_RANGES], so printers, casting and file shares keep working. */
+    private fun addPublicRoutes(builder: Builder, start: Long, prefix: Int) {
+        val end = start + (1L shl (32 - prefix))
+        val overlaps = LOCAL_RANGES.filter { it.first < end && start <= it.last }
+        if (overlaps.isEmpty()) {
+            val bytes = ByteArray(4) { (start shr (24 - 8 * it)).toByte() }
+            builder.addRoute(InetAddress.getByAddress(bytes), prefix)
+        } else if (overlaps.none { it.first <= start && end - 1 <= it.last }) {
+            addPublicRoutes(builder, start, prefix + 1)
+            addPublicRoutes(builder, (start + end) / 2, prefix + 1)
+        }
+    }
+
+    private fun dnsOf(properties: LinkProperties?): Set<String> =
+        properties?.dnsServers.orEmpty()
+            .filterNot { it.isLoopbackAddress || it.isAnyLocalAddress || it is Inet6Address && it.isLinkLocalAddress }
+            .mapNotNull { it.hostAddress }
+            .toSet()
+            .ifEmpty { PUBLIC_DNS }
+
+    /** Lookups through the phone's own DNS servers serve all apps, so they are never blocked or listed. */
+    private fun isSystemDns(daddr: String, dport: Int) = dport == 53 && daddr in dnsServers
+
+    private fun nativeExit(reason: String?) {
+        Log.e(TAG, "Engine exit: $reason")
+    }
+
+    private fun nativeError(error: Int, message: String?) {
+        Log.e(TAG, "Engine error $error: $message")
+    }
+
+    /** The C code calls this for blocked DNS answers. */
+    private fun logPacket(packet: Packet) = Unit
+
+    private fun dnsResolved(record: ResourceRecord) {
+        val name = record.QName.lowercase()
+        names.put("${record.uid} ${record.Resource}", name)
+        names.put(record.Resource, name)
+        if (record.uid >= Process.FIRST_APPLICATION_UID) {
+            askers.put(record.Resource, recentAskers(record.Resource) + (record.uid to SystemClock.elapsedRealtime()))
+        }
+    }
+
+    private fun recentAskers(address: String): Map<Int, Long> {
+        val oldest = SystemClock.elapsedRealtime() - ASKED_MS
+        return askers.get(address).orEmpty().filterValues { it >= oldest }
+    }
+
+    private fun isDomainBlocked(name: String): Boolean = Graph.policy.isDomainBlocked(name.lowercase())
+
+    private fun getUidQ(version: Int, protocol: Int, saddr: String, sport: Int, daddr: String, dport: Int): Int {
+        if (protocol != TCP && protocol != UDP) return Process.INVALID_UID
+        return try {
+            connectivity.getConnectionOwnerUid(protocol,
+                InetSocketAddress(saddr, sport), InetSocketAddress(daddr, dport))
+        } catch (e: Exception) {
+            Log.w(TAG, "No owner for a connection", e)
+            Process.INVALID_UID
+        }
+    }
+
+    private fun isAddressAllowed(packet: Packet): Allowed? = try {
+        if (isSystemDns(packet.daddr, packet.dport) || isPacketAllowed(packet)) Allowed() else null
+    } catch (e: Exception) {
+        Log.e(TAG, "Policy failed", e) // a bug here must not cut off the internet
+        Allowed()
+    }
+
+    private fun isPacketAllowed(packet: Packet): Boolean {
+        val key = ConnKey(packet.protocol, packet.sport, packet.daddr, packet.dport)
+        val recheck = packet.data == "recheck"
+        if (!recheck) serverNames.remove(key)
+        val host = serverNames.get(key) ?: names.get("${packet.uid} ${packet.daddr}") ?: names.get(packet.daddr)
+        val decision = Graph.policy.decide(packet.uid, packet.daddr, packet.dport, packet.protocol, host)
+
+        val transport = packet.protocol == TCP || packet.protocol == UDP
+        if (recheck) {
+            if (!decision.allow && transport) Graph.store.opened(key, packet.uid, packet.time, host, decision)
+            return decision.allow
+        }
+
+        // Android repeats unanswered packets, which must not count as new connections.
+        val now = SystemClock.elapsedRealtime()
+        val last = reported.put(key, now to decision.allow)
+        if (last == null || last.second != decision.allow || now - last.first > REPEAT_MS) {
+            val asked = if (packet.uid < 0) recentAskers(packet.daddr).keys else emptySet()
+            Graph.store.opened(key, packet.uid, packet.time, host, decision, asked)
+            if (!transport && decision.allow) Graph.store.usage(key, 0, 0, true) // pings have no end
+        }
+        return decision.allow
+    }
+
+    private fun isServerAllowed(uid: Int, sport: Int, daddr: String, dport: Int, name: String): Boolean {
+        val key = ConnKey(TCP, sport, daddr, dport)
+        val host = name.lowercase()
+        serverNames.put(key, host)
+        names.put("$uid $daddr", host)
+        Graph.store.resolved(key, host)
+        val decision = Graph.policy.decide(uid, daddr, dport, TCP, host)
+        if (!decision.allow) Graph.store.opened(key, uid, System.currentTimeMillis(), host, decision)
+        return decision.allow
+    }
+
+    private fun payloadSeen(protocol: Int, sport: Int, daddr: String, dport: Int, plain: ByteArray?) {
+        Graph.store.payload(ConnKey(protocol, sport, daddr, dport), plain == null, plain?.let(::httpPreview))
+    }
+
+    private fun accountUsage(usage: Usage) {
+        if (isSystemDns(usage.DAddr, usage.DPort)) return
+        val key = ConnKey(usage.Protocol, usage.SPort, usage.DAddr, usage.DPort)
+        Graph.store.usage(key, usage.Sent, usage.Received, usage.Closed)
+        if (usage.Closed) {
+            reported.remove(key)
+            serverNames.remove(key)
+        }
+    }
+
+    companion object {
+        @Volatile var instance: ServiceSinkhole? = null
+            private set
+
+        private const val TAG = "Netcheck"
+        private const val CHANNEL = "engine"
+        private const val ACTION_STOP = "org.netcheck.app.STOP"
+        private const val NOTIFY_RUNNING = 1
+        private const val NOTIFY_STOPPED = 2
+        private const val TCP = 6
+        private const val UDP = 17
+        private const val DNS_NXDOMAIN = 3
+        private const val REPEAT_MS = 120_000L
+        private const val ASKED_MS = 600_000L
+        private val PUBLIC_DNS = setOf("9.9.9.9", "2620:fe::fe")
+
+        private fun range(start: Long, prefix: Int) = start until start + (1L shl (32 - prefix))
+        private val LOCAL_RANGES = listOf(
+            range(0x0A000000, 8), // 10.0.0.0
+            range(0x7F000000, 8), // 127.0.0.0
+            range(0xA9FE0000, 16), // 169.254.0.0
+            range(0xAC100000, 12), // 172.16.0.0
+            range(0xC0A80000, 16), // 192.168.0.0
+            range(0xE0000000, 3), // multicast and broadcast
+        )
+
+        init {
+            System.loadLibrary("netguard")
+        }
+    }
+}

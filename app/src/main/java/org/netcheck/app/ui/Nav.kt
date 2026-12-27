@@ -1,0 +1,20 @@
+package org.netcheck.app.ui
+
+/** Screen routes. Arguments go after the slash, URL-encoded. */
+object Route {
+    const val STATUS = "status"
+    const val CONNECTIONS = "connections"
+    const val APPS = "apps"
+    const val COUNTRIES = "countries"
+    const val ALERTS = "alerts"
+    const val RISKY = "risky"
+    const val SCAN = "scan"
+    const val CALLS = "calls"
+    const val CALL_RULES = "callrules"
+    const val BLOCKING = "blocking"
+    const val ADS = "ads"
+    const val SETTINGS = "settings"
+    const val LISTS = "lists"
+    const val CONNECTION = "connection" // connection/{id}
+    const val APP = "app" // app/{pkg}
+}
