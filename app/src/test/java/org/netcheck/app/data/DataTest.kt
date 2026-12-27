@@ -44,6 +44,18 @@ class DataTest {
     @Test fun familyTrackingServersAreNotBlocked() =
         assertNull(Rules(ownUid = 1, blockMalware = true).reason(host = "family.example.com"))
 
+    @Test fun hiddenNamesOverQuicAreBlockedWithAds() {
+        val rules = Rules(ownUid = 1, blockTrackers = true)
+        fun allowed(rules: Rules, host: String? = null, ip: String = "1.2.3.4", protocol: Int = 17) =
+            rules.decide(10005, ip, 443, host, true, FakeLists, protocol).allow
+        assertFalse(allowed(rules))
+        assertTrue(allowed(rules, host = "good.example.com"))
+        assertTrue(allowed(rules, protocol = 6))
+        assertTrue(allowed(rules, ip = "192.168.1.5"))
+        assertTrue(allowed(rules.copy(trackerExceptionUids = setOf(10005))))
+        assertTrue(allowed(Rules(ownUid = 1)))
+    }
+
     @Test fun policyOrder() {
         assertNull(all.reason(uid = 10001))
         assertNull(all.copy(blockingOn = false).reason(uid = 10002))

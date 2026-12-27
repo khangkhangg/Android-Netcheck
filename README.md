@@ -17,14 +17,18 @@ You need Android 10 or newer. There is no root access to set up and no account t
 - Blocks one app, or only its Wi-Fi or mobile data.
 - Blocks a country or a server for every app.
 - Blocks known malware servers. This is on from the start.
-- Blocks ads and trackers for all apps or only the apps you choose. This is off until you turn it on.
+- Blocks ads and trackers for all apps or only the apps you choose. This is on from the start.
 - Can also block new apps until you allow them, and unencrypted web connections.
 
 Blocking works only while Netcheck is watching.
 
+### VPN
+
+Netcheck can send your apps through your own WireGuard VPN and check their traffic at the same time. Add a setup in Settings, VPN from a file, a QR code or copied text. This works with the WireGuard server of a GL.iNet router, also with obfuscation, and with VPN services that offer a WireGuard file. OpenVPN is not supported. See [docs/VPN.md](docs/VPN.md).
+
 ### Tailscale
 
-Netcheck can connect to your Tailscale network, so you can reach your own devices while it checks traffic. This is off until you turn it on in Settings. Ping, exit nodes, subnet routes and Taildrop are not supported. Netcheck is not made or supported by Tailscale Inc.
+Netcheck can connect to your Tailscale network, so you can reach your own devices while it checks traffic. This is off until you turn it on in Settings, VPN. Ping, exit nodes, subnet routes and Taildrop are not supported. Netcheck is not made or supported by Tailscale Inc.
 
 ### Apps
 
@@ -50,11 +54,11 @@ Netcheck prepares a report, and you send it yourself.
 
 ## What it cannot do
 
-- Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. Tailscale is built in for this reason.
+- Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. WireGuard and Tailscale are built in for this reason.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
 - It does not show traffic inside your home network, such as to a printer.
 - A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list.
-- Ads that come from the same server as the content still show, such as in YouTube. Blocking ads can also break some apps.
+- Ads that come from the same server as the content still show, such as in YouTube, and websites can show an empty box where an ad was. Blocking ads can also break some apps.
 - Spam lists cover only the US, Germany, Turkey and Chile. There is none for Vietnam, because no open list was found.
 - Callers can fake the number you see. Netcheck cannot check calls that hide their number.
 
@@ -67,6 +71,7 @@ These are the times when Netcheck itself uses the internet or passes data on:
 - **List updates.** The phone downloads the lists straight from their public sources, once a day or once a week. Those sites get your IP address, as with any download, and the name "Netcheck" with its version. They get nothing about your apps, traffic or calls.
 - **DNS lookups.** DNS turns a name such as example.com into an address. Your apps' lookups go to the DNS servers of your network, as they would without Netcheck. If the network gives none that Netcheck can use, they go to Quad9, a public DNS service at `9.9.9.9`.
 - **Tailscale.** While it is on, Tailscale's servers get your account, the device name, system version, public keys and network addresses. While it is off, nothing contacts Tailscale.
+- **Your own VPN.** While it is on, the VPN server gets the traffic of your apps.
 - **The "Ask DNS server" button.** When you tap it on a connection, the address of that server goes to your DNS server to find its name.
 - **Reports, links and shared files.** Reports leave the phone only when you send them. The GitHub report is different in one way: GitHub gets the app's name, package name and file fingerprint as soon as you open the page.
 
@@ -77,7 +82,7 @@ For unencrypted web requests, Netcheck saves up to the first 512 characters on t
 | Used for | Sources |
 | --- | --- |
 | Country and owner of a server | DB-IP |
-| Ads and trackers | HaGeZi, AdGuard, IzzyOnDroid |
+| Ads and trackers | HaGeZi, hostsVN, AdGuard, IzzyOnDroid |
 | Dangerous servers | HaGeZi, CERT Polska, Taiwan police, Spamhaus, Echap, MVT |
 | Spyware, malware and risky loan apps | Echap, MVT and Amnesty International, AndroDR, ESET, MALVORA, PRODAFT, CERT-AGID, Lookout, Volexity, Cisco Talos, LoanWatch |
 | Spam calls | FCC, FTC complaints mirror, Bundesnetzagentur, Turkish Spam Numbers, SpamChile |
@@ -120,9 +125,9 @@ If Windows reports that a path is too long, add `-PoutDir=C:/nc`. The build then
 
 Run the tests with `./gradlew testDebugUnitTest`.
 
-### Add Tailscale
+### Add the VPN library
 
-The Tailscale library is on the [builds branch](https://github.com/khangkhangg/Android-Netcheck/tree/builds) because of its size. Copy its `jniLibs` folder to `app/src/main/`, or build the library yourself with [docs/TAILSCALE.md](docs/TAILSCALE.md). Without it the app still works, but the Tailscale switch shows an error.
+The library for WireGuard and Tailscale is on the [builds branch](https://github.com/khangkhangg/Android-Netcheck/tree/builds) because of its size. Copy its `jniLibs` folder to `app/src/main/`, or build the library yourself with [docs/TAILSCALE.md](docs/TAILSCALE.md). Without it the app still works, but the VPN switches show an error.
 
 ### Sign a release with your own key
 
@@ -150,6 +155,8 @@ Netcheck is under the [GNU General Public License v3](LICENSE).
 
 - The traffic engine comes from [NetGuard](https://github.com/M66B/NetGuard) by Marcel Bokhorst, GPLv3, changed for Netcheck in December 2026. The changes are marked "Netcheck" in the code.
 - Tailscale support uses open source code by [Tailscale Inc and contributors](https://github.com/tailscale/tailscale), BSD-3-Clause.
+- WireGuard support uses [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go), MIT.
+- QR codes are read with [ZXing](https://github.com/zxing/zxing), Apache-2.0.
 - The IPv6 header check follows [TrackerControl](https://github.com/TrackerControl/tracker-control-android).
 - Phone number data comes from Google's [libphonenumber](https://github.com/google/libphonenumber).
 - [IP Geolocation by DB-IP](https://db-ip.com).

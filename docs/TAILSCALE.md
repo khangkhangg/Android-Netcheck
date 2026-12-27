@@ -6,7 +6,7 @@ Tailscale is a registered trademark of Tailscale Inc., which does not make or su
 
 ## How it works
 
-- `tailscale/` holds the Go code. It uses `tsnet` without a tun device.
+- `tailscale/` holds the Go code, also for [WireGuard](VPN.md). It uses `tsnet` without a tun device.
 - The C engine still decides about each connection first. Allowed TCP to `100.64.0.0/10` or `fd7a:115c:a1e0::/48` then goes to a SOCKS5 port on `127.0.0.1`.
 - UDP goes to a small relay on the same port number. Each datagram starts with the secret and the real destination.
 - The secret is new at each start, so other apps on the phone cannot use the port.

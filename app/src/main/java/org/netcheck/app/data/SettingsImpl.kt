@@ -26,9 +26,10 @@ class SettingsImpl(context: Context) : Settings {
         return Prefs(
             blockingOn = f.getBoolean("blockingOn", d.blockingOn),
             blockMalware = f.getBoolean("blockMalware", d.blockMalware),
-            // Version 0.1 had one switch for all apps.
-            adBlocking = AdBlocking.entries.find { it.name == f.getString("adBlocking", null) }
-                ?: if (f.getBoolean("blockTrackers", false)) AdBlocking.ALL else d.adBlocking,
+            // Up to version 0.6 ads were allowed by default and saved as "OFF", so that "OFF" was no choice.
+            adBlocking = AdBlocking.entries.find { it.name == f.getString("ads", null) }
+                ?: AdBlocking.entries.find { it.name == f.getString("adBlocking", null) && it != AdBlocking.OFF }
+                ?: d.adBlocking,
             blockNewApps = f.getBoolean("blockNewApps", d.blockNewApps),
             blockUnencrypted = f.getBoolean("blockUnencrypted", d.blockUnencrypted),
             startOnBoot = f.getBoolean("startOnBoot", d.startOnBoot),
@@ -48,13 +49,14 @@ class SettingsImpl(context: Context) : Settings {
             onboarded = f.getBoolean("onboarded", d.onboarded),
             tailscale = f.getBoolean("tailscale", d.tailscale),
             tailnet = f.getString("tailnet", null) ?: d.tailnet,
+            vpn = f.getString("vpn", null) ?: d.vpn,
         )
     }
 
     private fun SharedPreferences.Editor.write(p: Prefs) {
         putBoolean("blockingOn", p.blockingOn)
         putBoolean("blockMalware", p.blockMalware)
-        putString("adBlocking", p.adBlocking.name)
+        putString("ads", p.adBlocking.name)
         putBoolean("blockNewApps", p.blockNewApps)
         putBoolean("blockUnencrypted", p.blockUnencrypted)
         putBoolean("startOnBoot", p.startOnBoot)
@@ -74,5 +76,6 @@ class SettingsImpl(context: Context) : Settings {
         putBoolean("onboarded", p.onboarded)
         putBoolean("tailscale", p.tailscale)
         putString("tailnet", p.tailnet)
+        putString("vpn", p.vpn)
     }
 }

@@ -28,6 +28,7 @@ import (
 var (
 	mu      sync.Mutex
 	current *node
+	client  *tunnel
 	links   atomic.Pointer[[]netmon.Interface]
 )
 
@@ -63,17 +64,25 @@ func get() *node {
 func Java_org_netcheck_app_tailscale_Native_start(env *C.JNIEnv, _ C.jobject, dir, hostname C.jstring) C.jbyteArray {
 	mu.Lock()
 	defer mu.Unlock()
+	n, err := startNode(text(env, dir), text(env, hostname))
+	if err != nil {
+		return started(env, nil, err)
+	}
+	current = n
+	return started(env, &n.relay, nil)
+}
+
+func started(env *C.JNIEnv, r *relay, err error) C.jbyteArray {
 	var out struct {
 		Port   int    `json:"port"`
 		User   string `json:"user"`
 		Secret string `json:"secret"`
 		Error  string `json:"error"`
 	}
-	if n, err := startNode(text(env, dir), text(env, hostname)); err != nil {
+	if err != nil {
 		out.Error = err.Error()
 	} else {
-		current = n
-		out.Port, out.User, out.Secret = n.port(), socksUser, n.secret
+		out.Port, out.User, out.Secret = r.port(), socksUser, r.secret
 	}
 	b, _ := json.Marshal(out)
 	return result(env, b)
@@ -145,4 +154,45 @@ func Java_org_netcheck_app_tailscale_Native_network(env *C.JNIEnv, _ C.jobject, 
 	if n := get(); n != nil {
 		n.srv.Sys().NetMon.Get().InjectEvent()
 	}
+}
+
+//export Java_org_netcheck_app_tailscale_Native_tunnelStart
+func Java_org_netcheck_app_tailscale_Native_tunnelStart(env *C.JNIEnv, _ C.jobject, config C.jstring) C.jbyteArray {
+	mu.Lock()
+	defer mu.Unlock()
+	t, err := startTunnel([]byte(text(env, config)))
+	if err != nil {
+		return started(env, nil, err)
+	}
+	client = t
+	return started(env, &t.relay, nil)
+}
+
+//export Java_org_netcheck_app_tailscale_Native_tunnelStop
+func Java_org_netcheck_app_tailscale_Native_tunnelStop(*C.JNIEnv, C.jobject) {
+	mu.Lock()
+	defer mu.Unlock()
+	if client != nil {
+		client.stop()
+		client = nil
+	}
+}
+
+//export Java_org_netcheck_app_tailscale_Native_tunnelUpdate
+func Java_org_netcheck_app_tailscale_Native_tunnelUpdate(env *C.JNIEnv, _ C.jobject, settings C.jstring) {
+	mu.Lock()
+	defer mu.Unlock()
+	if client != nil {
+		client.update(text(env, settings))
+	}
+}
+
+//export Java_org_netcheck_app_tailscale_Native_tunnelAnswered
+func Java_org_netcheck_app_tailscale_Native_tunnelAnswered(*C.JNIEnv, C.jobject) C.jlong {
+	mu.Lock()
+	defer mu.Unlock()
+	if client == nil {
+		return 0
+	}
+	return C.jlong(client.answered())
 }

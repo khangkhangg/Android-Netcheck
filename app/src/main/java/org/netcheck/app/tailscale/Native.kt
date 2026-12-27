@@ -1,6 +1,6 @@
 package org.netcheck.app.tailscale
 
-/** The Go code in the tailscale folder. The first use loads about 20 MB, so only [Tailscale] calls it. */
+/** The Go code in the tailscale folder. The first use loads about 20 MB, so only [Tailscale] and [org.netcheck.app.vpn.Vpn] call it. */
 internal object Native {
     init {
         System.loadLibrary("nettail")
@@ -14,4 +14,11 @@ internal object Native {
     external fun login()
     external fun logout(): Boolean
     external fun network(interfaces: String, defaultName: String)
+
+    external fun tunnelStart(config: String): ByteArray
+    external fun tunnelStop()
+    /** New server addresses after a network change. */
+    external fun tunnelUpdate(settings: String)
+    /** Unix seconds of the server's last answer, or 0. */
+    external fun tunnelAnswered(): Long
 }

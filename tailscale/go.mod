@@ -3,7 +3,9 @@ module netcheck/tailscale
 go 1.27.5
 
 require (
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
 	golang.org/x/net v0.62.0
+	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	tailscale.com v1.106.8
 )
 

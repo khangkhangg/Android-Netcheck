@@ -33,8 +33,8 @@ android {
         applicationId = "org.netcheck.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     buildFeatures { compose = true }
@@ -59,6 +59,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.0")
     implementation("com.googlecode.libphonenumber:libphonenumber:9.0.46")
     implementation("com.googlecode.libphonenumber:geocoder:3.46")
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }

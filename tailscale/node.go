@@ -1,12 +1,10 @@
-// Package main is the Tailscale node inside Netcheck. It has no tun device: the C engine
-// hands it TCP over SOCKS5 and UDP datagrams, both on 127.0.0.1 and both with a secret.
+// Package main is the Tailscale node and the WireGuard client inside Netcheck.
+// They have no tun device: the C engine hands them the traffic through a relay.
 package main
 
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,26 +19,19 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
-	"tailscale.com/net/socks5"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tsnet"
 )
-
-const socksUser = "netcheck"
 
 // Set by test builds with -ldflags -X. Empty means Tailscale's own server.
 var controlURL string
 
 type node struct {
+	relay
 	srv     *tsnet.Server
 	client  *local.Client
-	tcp     net.Listener
-	udp     *net.UDPConn
-	secret  string
 	running atomic.Bool
 	changed chan struct{}
-	ctx     context.Context
-	cancel  context.CancelFunc
 }
 
 func startNode(dir, hostname string) (_ *node, err error) {
@@ -49,8 +40,8 @@ func startNode(dir, hostname string) (_ *node, err error) {
 	log.SetOutput(io.Discard)
 	discard := func(string, ...any) {}
 
-	n := &node{secret: rand.Text(), changed: make(chan struct{}, 1)}
-	n.ctx, n.cancel = context.WithCancel(context.Background())
+	n := &node{relay: newRelay(), changed: make(chan struct{}, 1)}
+	n.dialTCP, n.dialUDP, n.lookup = n.tcpTo, n.udpTo, n.answerName
 	n.srv = &tsnet.Server{Dir: dir, Hostname: hostname, ControlURL: controlURL, Logf: discard, UserLogf: discard}
 	defer func() {
 		if err != nil {
@@ -70,41 +61,15 @@ func startNode(dir, hostname string) (_ *node, err error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := n.listen(); err != nil {
+	if err := n.serve(); err != nil {
 		return nil, err
 	}
-	proxy := &socks5.Server{Logf: discard, Dialer: n.dialTCP, Username: socksUser, Password: n.secret}
-	go proxy.Serve(n.tcp)
-	go n.relayUDP()
 	go n.watch()
 	return n, nil
 }
 
-// listen opens TCP and UDP on the same free loopback port.
-func (n *node) listen() (err error) {
-	for range 20 {
-		if n.tcp, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
-			return err
-		}
-		addr := n.tcp.Addr().(*net.TCPAddr)
-		if n.udp, err = net.ListenUDP("udp4", &net.UDPAddr{IP: addr.IP, Port: addr.Port}); err == nil {
-			return nil
-		}
-		n.tcp.Close()
-	}
-	return err
-}
-
-func (n *node) port() int { return n.tcp.Addr().(*net.TCPAddr).Port }
-
 func (n *node) stop() {
-	n.cancel()
-	if n.tcp != nil {
-		n.tcp.Close()
-	}
-	if n.udp != nil {
-		n.udp.Close()
-	}
+	n.close()
 	n.srv.Close()
 }
 
@@ -119,114 +84,34 @@ func (n *node) check(dst netip.AddrPort) error {
 	return nil
 }
 
-func (n *node) dialTCP(ctx context.Context, network, addr string) (net.Conn, error) {
-	dst, err := netip.ParseAddrPort(addr)
-	if err != nil {
-		return nil, err
-	}
-	if network != "tcp" {
-		return nil, errors.ErrUnsupported
-	}
+func (n *node) tcpTo(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
 	if err := n.check(dst); err != nil {
 		return nil, err
 	}
 	return n.srv.Sys().Dialer.Get().NetstackDialTCP(ctx, dst)
 }
 
-const (
-	udpIdle    = 5 * time.Minute // the C engine's UDP_TIMEOUT_ANY
-	maxFlows   = 1024
-	maxPayload = 65535
-)
+func (n *node) udpTo(dst netip.AddrPort) (net.Conn, error) {
+	if err := n.check(dst); err != nil {
+		return nil, err
+	}
+	return n.srv.Sys().Dialer.Get().NetstackDialUDP(n.ctx, dst)
+}
 
-type flow struct{ client, dst netip.AddrPort }
-
-// relayUDP reads datagrams of secret, address length (4 or 16), address, port and data.
-// Answers go back without a header, because the engine has one socket for each flow.
-func (n *node) relayUDP() {
-	flows := make(chan flow, maxFlows)
-	open := map[flow]net.Conn{}
-	defer func() {
-		for _, c := range open {
-			c.Close()
+// answerName takes the name lookups, which keep the address of the phone's own DNS server.
+func (n *node) answerName(dst netip.AddrPort, data []byte, client netip.AddrPort) bool {
+	if dst.Port() != 53 || tsaddr.IsTailscaleIP(dst.Addr()) {
+		return false
+	}
+	question := slices.Clone(data)
+	go func() {
+		ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
+		defer cancel()
+		if out, err := n.srv.Sys().DNSManager.Get().Query(ctx, question, "udp", client); err == nil {
+			n.udp.WriteToUDPAddrPort(out, client)
 		}
 	}()
-	buf := make([]byte, maxPayload)
-	for {
-		size, client, err := n.udp.ReadFromUDPAddrPort(buf)
-		if n.ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			continue
-		}
-		for len(flows) > 0 {
-			f := <-flows
-			open[f].Close()
-			delete(open, f)
-		}
-		dst, data, ok := n.parse(buf[:size])
-		if !ok {
-			continue
-		}
-		// A name lookup keeps the address of the phone's own DNS server.
-		if dst.Port() == 53 && !tsaddr.IsTailscaleIP(dst.Addr()) {
-			go n.lookup(slices.Clone(data), client)
-			continue
-		}
-		f := flow{client, dst}
-		c := open[f]
-		if c == nil {
-			if n.check(dst) != nil || len(open) >= maxFlows {
-				continue
-			}
-			if c, err = n.srv.Sys().Dialer.Get().NetstackDialUDP(n.ctx, dst); err != nil {
-				continue
-			}
-			open[f] = c
-			go func() {
-				n.answer(c, client)
-				flows <- f
-			}()
-		}
-		c.SetReadDeadline(time.Now().Add(udpIdle))
-		c.Write(data)
-	}
-}
-
-func (n *node) parse(b []byte) (dst netip.AddrPort, data []byte, ok bool) {
-	s := len(n.secret)
-	if len(b) < s+1 || subtle.ConstantTimeCompare(b[:s], []byte(n.secret)) != 1 {
-		return
-	}
-	size := int(b[s])
-	b = b[s+1:]
-	if len(b) < size+2 {
-		return
-	}
-	addr, ok := netip.AddrFromSlice(b[:size])
-	port := uint16(b[size])<<8 | uint16(b[size+1])
-	return netip.AddrPortFrom(addr, port), b[size+2:], ok
-}
-
-func (n *node) answer(c net.Conn, client netip.AddrPort) {
-	buf := make([]byte, maxPayload)
-	for {
-		size, err := c.Read(buf)
-		if err != nil {
-			return
-		}
-		c.SetReadDeadline(time.Now().Add(udpIdle))
-		n.udp.WriteToUDPAddrPort(buf[:size], client)
-	}
-}
-
-func (n *node) lookup(question []byte, client netip.AddrPort) {
-	ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
-	defer cancel()
-	if out, err := n.srv.Sys().DNSManager.Get().Query(ctx, question, "udp", client); err == nil {
-		n.udp.WriteToUDPAddrPort(out, client)
-	}
+	return true
 }
 
 func (n *node) watch() {

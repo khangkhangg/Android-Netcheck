@@ -15,6 +15,7 @@ object Route {
     const val ADS = "ads"
     const val SETTINGS = "settings"
     const val LISTS = "lists"
+    const val VPN = "vpn"
     const val TAILSCALE = "tailscale"
     const val CONNECTION = "connection" // connection/{id}
     const val APP = "app" // app/{pkg}

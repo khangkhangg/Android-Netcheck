@@ -20,6 +20,7 @@ internal val SPAM_LISTS = mapOf(
     SPAM_TR to "Turkish spam list", SPAM_CL to "Chilean spam list",
 )
 internal const val TRACKERS = "trackers"
+internal const val TRACKERS_VN = "trackers_vn"
 internal const val TRACKER_NAMES = "tracker_names"
 internal const val TRACKER_CODE = "tracker_code"
 internal const val SPYWARE = "spyware"
@@ -187,9 +188,13 @@ internal val SOURCES = listOf(
         maxMb = 100, minEntries = 200_000, urls = dbIp("asn"), monthly = true,
     ) { input, _ -> parseOwners(input) },
     Source(
-        info(TRACKERS, "HaGeZi light", "Finds tracker servers", "https://github.com/hagezi/dns-blocklists", "GPL-3.0"),
-        maxMb = 15, minEntries = 20_000, urls = raw("hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt"),
+        info(TRACKERS, "HaGeZi pro", "Finds ad and tracker servers", "https://github.com/hagezi/dns-blocklists", "GPL-3.0"),
+        maxMb = 15, minEntries = 20_000, urls = raw("hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"),
     ) { input, _ -> parseDomains(input) },
+    Source(
+        info(TRACKERS_VN, "hostsVN", "Finds ad servers in Vietnam", "https://github.com/bigdargon/hostsVN", "MIT"),
+        maxMb = 5, minEntries = 500, urls = raw("bigdargon/hostsVN/master/option/hosts-VN"),
+    ) { input, _ -> parseDomains(input) { it.removePrefix("0.0.0.0 ") } },
     Source(
         info(TRACKER_NAMES, "AdGuard companies", "Names the company behind a tracker", "https://github.com/AdguardTeam/companiesdb", "CC BY-SA 4.0"),
         maxMb = 5, minEntries = 1000, urls = raw("AdguardTeam/companiesdb/main/dist/trackers.json"),
@@ -235,6 +240,52 @@ internal val SOURCES = listOf(
         info(SPAM_CL, "SpamChile", "Finds spam callers in Chile", "https://github.com/racuna/SpamChile", "GPL-2.0"),
         maxMb = 2, minEntries = 100, urls = raw("racuna/SpamChile/main/ChileSpam.csv"),
     ) { input, _ -> parseNumbers(input, "CL") },
+)
+
+/** Ad servers that the public lists missed on top websites in December 2026. docs/SOURCES.md tells how they were chosen. */
+internal val EXTRA_ADS = setOf(
+    "ads.tiktokw.eu",
+    "analytics.tiktokw.eu",
+    "auto-cdn.likr.com.tw",
+    "bannervietlott.giaminhmedia.vn",
+    "c.amazon-adsystem.com",
+    "capi.connatix.com",
+    "casale-match.dotomi.com",
+    "cdn-magiclinks.trackonomics.net",
+    "cdn.fusion-platform.com",
+    "cookies.nextmillmedia.com",
+    "d2r1yp2w7bby2u.cloudfront.net",
+    "dsp.orangeclickmedia.com",
+    "dt.adsafeprotected.com",
+    "ezojs.com",
+    "g.ezoic.net",
+    "googletagservices.com",
+    "log.quora.com",
+    "maestro-ae1.tps.dv.tech",
+    "match.sync.ad.cpe.dotomi.com",
+    "micro.rubiconproject.com",
+    "omnitagjs.com",
+    "p16-ttam-sg.ibyteimg.com",
+    "p16-ttam-va.ibyteimg.com",
+    "p16-ttam-va.tiktokcdn.com",
+    "p16-ttam.tiktokcdn-us.com",
+    "p19-ttam-sg.ibyteimg.com",
+    "p19-ttam-va.ibyteimg.com",
+    "p19-ttam-va.tiktokcdn.com",
+    "p19-ttam.tiktokcdn-us.com",
+    "pool.liftdsp.com",
+    "proc.ad.cpe.dotomi.com",
+    "pub.doubleverify.com",
+    "server.adservingz.com",
+    "sync.pmbmonetize.live",
+    "text.giaminhmedia.vn",
+    "trx-hub.com",
+    "ugattribution-i18n.tiktokv.com",
+    "ugattribution-ru.tiktokv.com",
+    "ugattribution-sg.tiktokv.com",
+    "ups.im-apps.net",
+    "y.one.impact-ad.jp",
+    "za.zdn.vn",
 )
 
 private val ESSENTIAL = listOf(

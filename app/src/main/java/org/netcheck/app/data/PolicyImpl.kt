@@ -58,7 +58,7 @@ class PolicyImpl(private val context: Context) : Policy {
     }
 
     override fun decide(uid: Int, daddr: String, dport: Int, protocol: Int, host: String?): Decision =
-        rules.decide(uid, daddr, dport, host, onWifi, Graph.lists)
+        rules.decide(uid, daddr, dport, host, onWifi, Graph.lists, protocol)
 
     override fun isDomainBlocked(name: String): Boolean {
         val r = rules

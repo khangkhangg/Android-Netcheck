@@ -149,7 +149,9 @@ class ListsImpl : Lists {
         val old = tables[id]
         val now = System.currentTimeMillis()
         val age = now - state.getLong("$id.checked", 0)
-        if (!force && old != null && age in 0 until TimeUnit.HOURS.toMillis(source.days * 24L - 4)) return true
+        // An app update can bring a new address for a list.
+        val sameAddress = state.getString("$id.url", null) in source.urls(LocalDate.now(ZoneOffset.UTC))
+        if (!force && old != null && sameAddress && age in 0 until TimeUnit.HOURS.toMillis(source.days * 24L - 4)) return true
         val file = File(temp, id)
         try {
             val fetched = fetch(source, file)
@@ -238,9 +240,9 @@ class ListsImpl : Lists {
     override fun owner(ip: String): String? = parseIp(ip)?.let { tables[OWNER]?.rangeName(it) }
 
     override fun tracker(host: String): String? {
-        val list = tables[TRACKERS] ?: return null
+        val lists = listOfNotNull(tables[TRACKERS], tables[TRACKERS_VN])
         val name = host.lowercase().trimEnd('.')
-        val match = domains(name).firstOrNull { it !in NEVER_FLAG && list.hasDomain(it) } ?: return null
+        val match = domains(name).firstOrNull { it !in NEVER_FLAG && (it in EXTRA_ADS || lists.any { list -> list.hasDomain(it) }) } ?: return null
         val companies = tables[TRACKER_NAMES]?.map ?: return match
         return domains(name).firstNotNullOfOrNull { companies["d:$it"] } ?: match
     }

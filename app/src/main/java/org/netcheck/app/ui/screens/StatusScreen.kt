@@ -54,6 +54,7 @@ import org.netcheck.app.ui.Line
 import org.netcheck.app.ui.Route
 import org.netcheck.app.ui.Section
 import org.netcheck.app.ui.theme.Net
+import org.netcheck.app.vpn.Vpn
 
 @Composable
 fun StatusScreen(nav: NavController, onStart: () -> Unit) {
@@ -62,12 +63,18 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
     val apps by Graph.store.apps.collectAsStateWithLifecycle(emptyList())
     val alerts by Graph.store.alerts.collectAsStateWithLifecycle(emptyList())
     val running by Graph.engine.running.collectAsStateWithLifecycle()
+    val prefs by Graph.settings.state.collectAsStateWithLifecycle()
+    val vpn by Vpn.state.collectAsStateWithLifecycle()
     val now = totals ?: return
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (now.connections > 0) Traffic(now, countries, running)
         else if (running) Empty("No connections yet", "Netcheck is watching. Open an app that uses the internet and its connections appear here.")
         else Empty("Netcheck is stopped", "Start it to list which apps contact which countries.", "Start", onStart)
+
+        if (prefs.vpn.isNotEmpty() && running) Line(
+            "VPN ${prefs.vpn}", sub = vpnState(true, true, vpn), onClick = { nav.navigate(Route.VPN) },
+        )
 
         val attention = remember(apps) {
             apps.filter { it.risk != Risk.NONE && !it.kept }

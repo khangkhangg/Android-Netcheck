@@ -6,7 +6,7 @@ GO=${GO:-go}
 out=../app/src/main/assets/tailscale-licenses.txt
 mkdir -p "$(dirname "$out")"
 {
-    echo "Netcheck contains Tailscale's open source code and the Go modules it needs."
+    echo "Netcheck contains the open source code of Tailscale and AmneziaWG and the Go modules it needs."
     echo "Tailscale is a registered trademark of Tailscale Inc., which does not make or support Netcheck."
     printf '\n==== Go\n\n'
     cat "$("$GO" env GOROOT | tr '\\' /)/LICENSE"

@@ -6,6 +6,7 @@ import org.netcheck.app.core.Lists
 internal const val UNKNOWN_COUNTRY = "??"
 internal const val BAD_SERVER = "Known bad server"
 internal const val SYSTEM_UID = 1000
+private const val UDP = 17
 
 /** Everything a decision needs. Replaced as a whole, never changed. Uid sets contain [uidKey] values. */
 internal data class Rules(
@@ -26,7 +27,7 @@ internal data class Rules(
     /** DNS questions come without an app, so one exception rules out blocking them. */
     val blockTrackerDns get() = blockTrackers && trackerExceptionUids.isEmpty()
 
-    fun decide(uid: Int, daddr: String, dport: Int, host: String?, onWifi: Boolean, lists: Lists): Decision {
+    fun decide(uid: Int, daddr: String, dport: Int, host: String?, onWifi: Boolean, lists: Lists, protocol: Int = 6): Decision {
         if (uid == ownUid || !blockingOn) return ALLOW
         val key = uidKey(uid)
         if (key in blockedUids) return block("App is blocked")
@@ -43,8 +44,10 @@ internal data class Rules(
             val bad = host?.let { blockableServer(lists, it) } ?: (if (local) null else blockableServer(lists, daddr))
             if (bad != null) return block("$BAD_SERVER: $bad")
         }
-        if (host != null && blockTrackers != (key in trackerExceptionUids)) {
-            lists.tracker(host)?.let { return block("Ad or tracker: $it") }
+        if (blockTrackers != (key in trackerExceptionUids)) {
+            if (host != null) lists.tracker(host)?.let { return block("Ad or tracker: $it") }
+            // Browsers with encrypted DNS hide the name here. Over TCP they show it, so the ads can be found.
+            else if (protocol == UDP && dport == 443 && !local) return block("Server name is hidden, so the app tries another way")
         }
         if (blockUnencrypted && dport == 80) return block("Unencrypted connection")
         return ALLOW

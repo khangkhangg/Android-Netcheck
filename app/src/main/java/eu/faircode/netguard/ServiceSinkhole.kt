@@ -21,11 +21,13 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import java.io.File
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -38,6 +40,8 @@ import org.netcheck.app.tailscale.Link
 import org.netcheck.app.tailscale.Tailscale
 import org.netcheck.app.tailscale.isTailscaleAddress
 import org.netcheck.app.tailscale.isTailscaleName
+import org.netcheck.app.vpn.Vpn
+import org.netcheck.app.vpn.WgConfig
 
 /**
  * The VPN that carries traffic to the C engine. Modeled on NetGuard's ServiceSinkhole, GPLv3.
@@ -66,9 +70,12 @@ class ServiceSinkhole : VpnService() {
     private var vpn: ParcelFileDescriptor? = null
     private var tunnelThread: Thread? = null
     private var network: Network? = null
-    private var properties: LinkProperties? = null
+    private var setupName = ""
+    @Volatile private var properties: LinkProperties? = null
     @Volatile private var dnsServers = emptySet<String>()
-    @Volatile private var tailscale: Link? = null
+    /** Where Tailscale or the user's VPN takes traffic. Null while neither is ready. */
+    @Volatile private var tunnel: Link? = null
+    @Volatile private var setup: WgConfig? = null
 
     /** Address to name, stored once per app ("uid address") and once for all apps ("address"). */
     private val names = LruCache<String, String>(16384)
@@ -83,6 +90,7 @@ class ServiceSinkhole : VpnService() {
             network = changed
             properties = new
             Tailscale.network(new.interfaceName)
+            Vpn.network()
             if (vpn != null && reconnect) connect()
         }
     }
@@ -104,10 +112,13 @@ class ServiceSinkhole : VpnService() {
                 .collect { if (vpn != null) connect() }
         }
         scope.launch {
-            Graph.settings.state.map { it.tailscale to it.tailnet }.distinctUntilChanged().drop(1)
-                .collect { if (vpn != null) { syncTailscale(); connect() } }
+            Graph.settings.state.map { Triple(it.tailscale, it.tailnet, it.vpn) }.distinctUntilChanged().drop(1)
+                .collect { if (vpn != null) { connect(); syncTunnels() } }
         }
-        scope.launch { Tailscale.link.drop(1).collect { if (vpn != null && it != tailscale) connect() } }
+        scope.launch {
+            combine(Tailscale.link, Vpn.link) { a, b -> a ?: b }.distinctUntilChanged().drop(1)
+                .collect { if (vpn != null && it != tunnel) connect() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -121,7 +132,7 @@ class ServiceSinkhole : VpnService() {
             network = connectivity.activeNetwork
             properties = connectivity.getLinkProperties(network)
             connect()
-            syncTailscale()
+            syncTunnels()
         }
         return if (vpn == null) START_NOT_STICKY else START_STICKY
     }
@@ -152,15 +163,18 @@ class ServiceSinkhole : VpnService() {
 
     fun stopPcap() = jni_pcap(null, 0, 0)
 
-    private fun syncTailscale() {
-        if (vpn != null && Graph.settings.state.value.tailscale) Tailscale.start(this) else Tailscale.stop()
+    private fun syncTunnels() {
+        val prefs = Graph.settings.state.value
+        if (vpn != null && prefs.tailscale) Tailscale.start(this) else Tailscale.stop()
+        if (vpn != null && prefs.vpn.isNotEmpty()) Vpn.start(setup) else Vpn.stop()
     }
 
     private fun connect() {
         val old = vpn
         stopTunnel()
         // The new interface opens before the old one closes, so no traffic leaves unchecked.
-        tailscale = Tailscale.link.value
+        tunnel = Tailscale.link.value ?: Vpn.link.value
+        loadSetup()
         val next = try {
             establishVpn()
         } catch (e: Exception) {
@@ -175,7 +189,7 @@ class ServiceSinkhole : VpnService() {
         }
 
         val fd = next.fd
-        tailscale.let { jni_socks5(LOOPBACK, it?.port ?: 0, it?.user.orEmpty(), it?.secret.orEmpty()) }
+        tunnel.let { jni_socks5(LOOPBACK, it?.port ?: 0, it?.user.orEmpty(), it?.secret.orEmpty()) }
         jni_start(native, Log.ERROR)
         lateinit var thread: Thread
         thread = Thread({
@@ -203,7 +217,7 @@ class ServiceSinkhole : VpnService() {
         stopTunnel()
         vpn?.close()
         vpn = null
-        syncTailscale()
+        syncTunnels()
         EngineImpl.running.value = false
         EngineImpl.startedAt.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -246,9 +260,15 @@ class ServiceSinkhole : VpnService() {
             .setMtu(jni_get_mtu())
             .setMetered(false)
             .addAddress("10.215.173.1", 32)
-            .addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
-            .addRoute("2000::", 3) // public IPv6 only
-            .addRoute("64:ff9b::", 96) // IPv4 servers on IPv6-only networks (NAT64)
+        val setup = setup
+        // Android stops the IPv6 of all apps when the VPN has none, so nothing goes around a VPN without IPv6.
+        if (setup == null || !setup.wholeInternet || setup.v6) {
+            builder.addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
+                .addRoute("2000::", 3) // public IPv6 only
+                .addRoute("64:ff9b::", 96) // IPv4 servers on IPv6-only networks (NAT64)
+            setup?.allowed?.filter { it.v6 && it.prefix > 0 }?.forEach { builder.addRoute(it.network, it.prefix) }
+        }
+        setup?.allowed?.filter { !it.v6 && it.prefix > 0 }?.forEach { builder.addRoute(it.network, it.prefix) }
         openApp()?.let(builder::setConfigureIntent)
         properties?.domains?.let(builder::addSearchDomain)
         val prefs = Graph.settings.state.value
@@ -257,7 +277,8 @@ class ServiceSinkhole : VpnService() {
             // Lets a short name such as "nas" find a Tailscale device.
             if (prefs.tailnet.isNotEmpty()) builder.addSearchDomain(prefs.tailnet)
         }
-        addPublicRoutes(builder, 0, 0)
+        // A VPN for the whole internet also reaches the home network behind it, but not the network the phone is in.
+        addRoutes(builder, 0, 0, if (setup?.wholeInternet == true) NEVER_ROUTED + ownNetworks() else LOCAL_RANGES)
         for (dns in dnsServers) {
             builder.addDnsServer(dns)
             builder.addRoute(dns, if (':' in dns) 128 else 32) // the router is often the DNS server
@@ -276,20 +297,40 @@ class ServiceSinkhole : VpnService() {
         return builder.establish()
     }
 
-    /** Routes all IPv4 except [LOCAL_RANGES], so printers, casting and file shares keep working. */
-    private fun addPublicRoutes(builder: Builder, start: Long, prefix: Int) {
+    private fun ownNetworks() = properties?.linkAddresses.orEmpty().filter { it.address is Inet4Address }.map {
+        val address = it.address.address.fold(0L) { n, byte -> n shl 8 or (byte.toLong() and 0xff) }
+        range(address and (0xffffffffL shl (32 - it.prefixLength)), it.prefixLength)
+    }
+
+    /** Routes all IPv4 except [skip], so printers, casting and file shares keep working. */
+    private fun addRoutes(builder: Builder, start: Long, prefix: Int, skip: List<LongRange>) {
         val end = start + (1L shl (32 - prefix))
-        val overlaps = LOCAL_RANGES.filter { it.first < end && start <= it.last }
+        val overlaps = skip.filter { it.first < end && start <= it.last }
         if (overlaps.isEmpty()) {
             val bytes = ByteArray(4) { (start shr (24 - 8 * it)).toByte() }
             builder.addRoute(InetAddress.getByAddress(bytes), prefix)
         } else if (overlaps.none { it.first <= start && end - 1 <= it.last }) {
-            addPublicRoutes(builder, start, prefix + 1)
-            addPublicRoutes(builder, (start + end) / 2, prefix + 1)
+            addRoutes(builder, start, prefix + 1, skip)
+            addRoutes(builder, (start + end) / 2, prefix + 1, skip)
         }
     }
 
-    private fun dnsOf(properties: LinkProperties?): Set<String> =
+    private fun loadSetup() {
+        val name = Graph.settings.state.value.vpn
+        if (name != setupName) {
+            setup = if (name.isEmpty()) null else Vpn.load(this, name)
+            setupName = name
+        }
+    }
+
+    private fun dnsOf(properties: LinkProperties?): Set<String> {
+        val setup = setup ?: return phoneDns(properties)
+        val own = setup.dns.filter { setup.v6 || !setup.wholeInternet || ':' !in it }.toSet()
+        // The DNS server of the phone's network is not reachable through the VPN.
+        return own.ifEmpty { if (setup.wholeInternet) setOf(PUBLIC_DNS.first()) else phoneDns(properties) }
+    }
+
+    private fun phoneDns(properties: LinkProperties?): Set<String> =
         properties?.dnsServers.orEmpty()
             .filterNot { it.isLoopbackAddress || it.isAnyLocalAddress || it is Inet6Address && it.isLinkLocalAddress }
             .mapNotNull { it.hostAddress }
@@ -343,14 +384,28 @@ class ServiceSinkhole : VpnService() {
         val viaTailscale = prefs.tailscale &&
             (isTailscaleName(packet.data, prefs.tailnet) || !systemDns && isTailscaleAddress(packet.daddr))
         when {
+            // Without this, Android may encrypt its DNS on its own, and blocked names get through.
+            packet.dport == 853 && packet.daddr in dnsServers && properties?.privateDnsServerName == null -> null
             !systemDns && !isPacketAllowed(packet) -> null
+            prefs.vpn.isNotEmpty() -> throughVpn(packet, systemDns)
             !viaTailscale -> Allowed()
             packet.protocol != TCP && packet.protocol != UDP -> null // ping is not supported
-            else -> tailscale?.let { Allowed(LOOPBACK, it.port) } // never past a Tailscale that is not ready
+            else -> tunnel?.let { Allowed(LOOPBACK, it.port) } // never past a Tailscale that is not ready
         }
     } catch (e: Exception) {
         Log.e(TAG, "Policy failed", e) // a bug here must not cut off the internet
-        Allowed()
+        if (Graph.settings.state.value.vpn.isEmpty()) Allowed() else null
+    }
+
+    /** Null while the VPN is not ready, so nothing goes around it. */
+    private fun throughVpn(packet: Packet, systemDns: Boolean): Allowed? {
+        val setup = setup ?: return null
+        val phoneDns = systemDns && setup.dns.isEmpty() && !setup.wholeInternet
+        return when {
+            phoneDns || !setup.carries(packet.daddr) -> Allowed()
+            packet.protocol != TCP && packet.protocol != UDP -> null // ping is not supported
+            else -> tunnel?.let { Allowed(LOOPBACK, it.port) }
+        }
     }
 
     private fun isPacketAllowed(packet: Packet): Boolean {
@@ -422,13 +477,15 @@ class ServiceSinkhole : VpnService() {
         private val PUBLIC_DNS = setOf("9.9.9.9", "2620:fe::fe")
 
         private fun range(start: Long, prefix: Int) = start until start + (1L shl (32 - prefix))
-        private val LOCAL_RANGES = listOf(
-            range(0x0A000000, 8), // 10.0.0.0
+        private val NEVER_ROUTED = listOf(
             range(0x7F000000, 8), // 127.0.0.0
             range(0xA9FE0000, 16), // 169.254.0.0
+            range(0xE0000000, 3), // multicast and broadcast
+        )
+        private val LOCAL_RANGES = NEVER_ROUTED + listOf(
+            range(0x0A000000, 8), // 10.0.0.0
             range(0xAC100000, 12), // 172.16.0.0
             range(0xC0A80000, 16), // 192.168.0.0
-            range(0xE0000000, 3), // multicast and broadcast
         )
 
         init {

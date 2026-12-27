@@ -69,10 +69,14 @@ class ListsTest {
         val names = """{"trackers":{"ex":{"name":"Example Ads"}},"trackerDomains":{"example.com":"ex","lost.com":"none"}}"""
         load(
             TRACKERS to parseDomains("# Title\nads.example.com\nother.net\ngoogle.com\n<html>\n".byteInputStream()),
+            TRACKERS_VN to parseDomains("#[eclick]\n0.0.0.0 eclick.vn\n".byteInputStream()) { it.removePrefix("0.0.0.0 ") },
             TRACKER_NAMES to parseTrackerNames(names.byteInputStream()),
         )
         assertEquals("Example Ads", lists.tracker("a.b.ADS.example.com."))
         assertEquals("other.net", lists.tracker("x.other.net"))
+        assertEquals("eclick.vn", lists.tracker("s.eclick.vn"))
+        assertEquals("c.amazon-adsystem.com", lists.tracker("c.amazon-adsystem.com"))
+        assertNull(lists.tracker("www.googletagmanager.com"))
         assertNull(lists.tracker("example.com"))
         assertNull(lists.tracker("notother.net"))
         assertNull(lists.tracker("www.google.com"))

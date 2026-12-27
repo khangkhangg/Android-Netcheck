@@ -79,6 +79,7 @@ import org.netcheck.app.ui.screens.RiskyScreen
 import org.netcheck.app.ui.screens.ScanScreen
 import org.netcheck.app.ui.screens.SettingsScreen
 import org.netcheck.app.ui.screens.TailscaleScreen
+import org.netcheck.app.ui.screens.VpnScreen
 import org.netcheck.app.ui.screens.counted
 import org.netcheck.app.ui.screens.tabRoutes
 import org.netcheck.app.ui.theme.Net
@@ -178,6 +179,7 @@ private fun Screens(nav: NavHostController, onMenu: () -> Unit, onTab: (Int) -> 
         composable(Route.ADS) { AdsScreen(nav) }
         composable(Route.SETTINGS) { SettingsScreen(nav, onMenu) }
         composable(Route.LISTS) { ListsScreen(nav, onMenu) }
+        composable(Route.VPN) { VpnScreen(nav) }
         composable(Route.TAILSCALE) { TailscaleScreen(nav) }
     }
 }

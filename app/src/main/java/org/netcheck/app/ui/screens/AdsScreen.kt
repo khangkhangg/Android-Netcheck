@@ -61,7 +61,7 @@ fun AdsScreen(nav: NavController) {
             item {
                 Chips(Modes, mode) { new -> Graph.settings.update { it.copy(adBlocking = new) } }
                 Text(
-                    "Ads from the same server as the content, such as in YouTube, still show, and some apps may stop working.",
+                    "Websites can show an empty box where an ad was. Ads from the same server as the content, such as in YouTube, still show. If an app or website stops working, allow ads for that app.",
                     Modifier.padding(16.dp, 8.dp), Net.c.mute, style = Net.small,
                 )
                 if (sources.none { it.id == TRACKERS && it.entries > 0 }) Text(

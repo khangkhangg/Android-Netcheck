@@ -69,7 +69,7 @@ fun TailscaleScreen(nav: NavController) {
         LazyColumn {
             item {
                 SwitchLine("Use Tailscale", prefs.tailscale, tailscaleState(prefs.tailscale, running, status)) { on ->
-                    Graph.settings.update { it.copy(tailscale = on) }
+                    Graph.settings.update { it.copy(tailscale = on, vpn = if (on) "" else it.vpn) }
                 }
                 Note("Your apps can reach the devices in your Tailscale network while Netcheck checks the traffic. Ping does not work. " +
                     "Turn off the separate Tailscale app first, because Android allows one VPN at a time.")

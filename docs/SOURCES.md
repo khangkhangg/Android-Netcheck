@@ -7,7 +7,8 @@ The app downloads each list straight to the phone. It sends only a normal web re
 | [DB-IP country Lite](https://db-ip.com/db/download/ip-to-country-lite) | Country of a server | 711,243 ranges | CC BY 4.0 | [IP Geolocation by DB-IP](https://db-ip.com) |
 | [DB-IP ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite) | Owner of a network | 489,858 ranges | CC BY 4.0 | [IP Geolocation by DB-IP](https://db-ip.com) |
 | [FCC consumer complaints](https://opendata.fcc.gov/d/vakf-fz8e) | Spam numbers | About 1,300 numbers | US government work | Federal Communications Commission |
-| [HaGeZi light](https://github.com/hagezi/dns-blocklists) | Tracker servers | 104,016 domains | GPL-3.0 | HaGeZi |
+| [HaGeZi pro](https://github.com/hagezi/dns-blocklists) | Ad and tracker servers | 239,274 domains | GPL-3.0 | HaGeZi |
+| [hostsVN](https://github.com/bigdargon/hostsVN) | Ad servers in Vietnam | 1,757 domains | MIT | BigDargon |
 | [AdGuard companies](https://github.com/AdguardTeam/companiesdb) | Company names of trackers | 5,126 domains | CC BY-SA 4.0 | AdGuard and WhoTracks.Me |
 | [IzzyOnDroid libraries](https://gitlab.com/IzzyOnDroid/repo/-/tree/master/lib) | Trackers inside apps | 214 libraries | GPL-2.0 or later | IzzyOnDroid |
 | [Echap stalkerware indicators](https://github.com/AssoEchap/stalkerware-indicators) | Spyware apps, files and servers | 5,928 indicators | CC BY 4.0 | Echap |
@@ -33,6 +34,10 @@ The app downloads each list straight to the phone. It sends only a normal web re
 Sales calls: `+34400` in Spain (BOE-A-2026-8409) and `+421888` in Slovakia (286/2022) are reserved by law. French automated call ranges (Arcep 25-2215) are only labelled.
 
 Spamhaus data is downloaded on the phone only, at most once a day unless the user taps update. No copy ships with the app.
+
+## Extra ad servers
+
+`EXTRA_ADS` in `Sources.kt` has 42 ad and tracking servers that HaGeZi pro and hostsVN missed. In December 2026, 88 websites in Vietnam and 79 in the US were opened in a phone-sized browser, and the servers of social networks were checked against public lists. Servers that also run logins, videos, consent questions or tapped links were left out, such as `www.googletagmanager.com`, `ad.doubleclick.net`, `connect.facebook.net` and `imasdk.googleapis.com`.
 
 ## Corrections made by the app
 
@@ -62,3 +67,5 @@ Spamhaus data is downloaded on the phone only, at most once a day unless the use
 ## Code
 
 - Tailscale 1.106.8, BSD-3-Clause, (c) Tailscale Inc and contributors. See [TAILSCALE.md](TAILSCALE.md).
+- amneziawg-go 3.1.20261221, MIT. See [VPN.md](VPN.md).
+- ZXing core 3.5.3, Apache-2.0
