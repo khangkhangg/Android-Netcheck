@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
 import org.netcheck.app.core.Graph
 import org.netcheck.app.core.Risk
 import org.netcheck.app.core.RiskReason
+import org.netcheck.app.engine.Debug
 import org.netcheck.app.core.Theme
 import org.netcheck.app.ui.screens.AdsScreen
 import org.netcheck.app.ui.screens.AlertsScreen
@@ -195,7 +196,8 @@ private fun Menu(current: String?, onOpen: (String) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Column(Modifier.padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 16.dp)) {
             Text("Netcheck", color = Net.c.text, style = Net.title)
-            val watched = if (prefs.watchOnly.isEmpty()) "all apps" else counted(prefs.watchOnly.size, "app", "apps")
+            val debug by Debug.session.collectAsStateWithLifecycle()
+        val watched = debug?.name ?: if (prefs.watchOnly.isEmpty()) "all apps" else counted(prefs.watchOnly.size, "app", "apps")
             Text(if (running) "Watching $watched" else "Stopped", color = if (running) Net.c.ok else Net.c.mute, style = Net.small)
         }
         HorizontalDivider(Modifier.padding(bottom = 8.dp), color = Net.c.line)

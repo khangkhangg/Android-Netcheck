@@ -46,6 +46,7 @@ import kotlinx.coroutines.withContext
 import org.netcheck.app.core.AppInfo
 import org.netcheck.app.core.Conn
 import org.netcheck.app.core.ConnFilter
+import org.netcheck.app.core.ConnStatus
 import org.netcheck.app.core.Graph
 import org.netcheck.app.core.HIGH_SCORE
 import org.netcheck.app.core.Risk
@@ -78,7 +79,7 @@ fun AppScreen(nav: NavController, pkg: String) {
     }
 }
 
-private class Server(val name: String, val country: String, val bytes: Long, val latestId: Long)
+private class Server(val name: String, val country: String, val bytes: Long, val latestId: Long, val reached: Boolean)
 
 @Composable
 private fun Details(nav: NavController, app: AppInfo) {
@@ -143,7 +144,7 @@ private fun Details(nav: NavController, app: AppInfo) {
         items(if (allServers) servers else servers.take(SHORT_LIST), key = { "server/${it.name}" }) { server ->
             val blocked = rules.blocksServer(server.name)
             Line(
-                server.name, sub = countryLabel(server.country),
+                server.name, sub = countryLabel(server.country) + if (server.reached) "" else ". Blocked, nothing was sent",
                 onClick = { nav.navigate("${Route.CONNECTION}/${server.latestId}") },
                 right = {
                     Column(horizontalAlignment = Alignment.End) {
@@ -203,6 +204,7 @@ private fun Actions(app: AppInfo) {
         // Traffic without a known app has a negative uid.
         if (!app.system && app.installed && app.uid >= 0) {
             NetButton("Report this app", Modifier.fillMaxWidth()) { reporting = true }
+            DebugApp(app)
         }
     }
 }
@@ -229,7 +231,8 @@ private fun Reason(reason: RiskReason) {
 
 private fun List<Conn>.toServers() = groupBy { it.server }.map { (name, conns) ->
     val latest = conns.maxBy { it.time }
-    Server(name, latest.country, conns.sumOf { it.sent + it.received }, latest.id)
+    val size = conns.sumOf { it.sent + it.received }
+    Server(name, latest.country, size, latest.id, size > 0 || conns.any { it.status != ConnStatus.BLOCKED })
 }.sortedByDescending { it.bytes }
 
 private fun openAppSettings(context: Context, pkg: String) =

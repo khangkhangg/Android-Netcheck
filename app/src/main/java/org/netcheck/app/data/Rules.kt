@@ -27,12 +27,24 @@ internal data class Rules(
     /** DNS questions come without an app, so one exception rules out blocking them. */
     val blockTrackerDns get() = blockTrackers && trackerExceptionUids.isEmpty()
 
+    fun isAppBlocked(uid: Int, onWifi: Boolean) = blockingOn && uid != ownUid && appBlock(uidKey(uid), onWifi) != null
+
+    private fun appBlock(key: Int, onWifi: Boolean) = when {
+        key in blockedUids -> "App is blocked"
+        onWifi && key in noWifiUids -> "App is blocked on Wi-Fi"
+        !onWifi && key in noMobileUids -> "App is blocked on mobile data"
+        else -> null
+    }
+
+    private fun hasBlockedApps(onWifi: Boolean) =
+        blockedUids.isNotEmpty() || (if (onWifi) noWifiUids else noMobileUids).isNotEmpty()
+
     fun decide(uid: Int, daddr: String, dport: Int, host: String?, onWifi: Boolean, lists: Lists, protocol: Int = 6): Decision {
         if (uid == ownUid || !blockingOn) return ALLOW
         val key = uidKey(uid)
-        if (key in blockedUids) return block("App is blocked")
-        if (onWifi && key in noWifiUids) return block("App is blocked on Wi-Fi")
-        if (!onWifi && key in noMobileUids) return block("App is blocked on mobile data")
+        appBlock(key, onWifi)?.let { return block(it) }
+        // Android never names the app behind a ping, and often not behind a short message.
+        if (key == -1 && hasBlockedApps(onWifi)) return block("No app name, so it may come from a blocked app")
         val local = isLocal(daddr)
         if (countries.isNotEmpty() && !local) {
             countries[lists.country(daddr)]?.let { return block("Country is blocked: $it") }

@@ -48,9 +48,12 @@ import org.netcheck.app.core.Graph
 import org.netcheck.app.core.Risk
 import org.netcheck.app.core.Totals
 import org.netcheck.app.ui.AppIcon
+import org.netcheck.app.engine.Debug
 import org.netcheck.app.ui.BlockButton
+import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Empty
 import org.netcheck.app.ui.Line
+import org.netcheck.app.ui.NetButton
 import org.netcheck.app.ui.Route
 import org.netcheck.app.ui.Section
 import org.netcheck.app.ui.theme.Net
@@ -65,12 +68,20 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
     val running by Graph.engine.running.collectAsStateWithLifecycle()
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val vpn by Vpn.state.collectAsStateWithLifecycle()
+    val debug by Debug.session.collectAsStateWithLifecycle()
     val now = totals ?: return
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (now.connections > 0) Traffic(now, countries, running)
         else if (running) Empty("No connections yet", "Netcheck is watching. Open an app that uses the internet and its connections appear here.")
         else Empty("Netcheck is stopped", "Start it to list which apps contact which countries.", "Start", onStart)
+
+        debug?.let {
+            Line(
+                "Recording ${it.name}", sub = "Other apps are not checked or blocked",
+                right = { NetButton("Stop", kind = Btn.DANGER) { Debug.stop() } },
+            )
+        }
 
         if (prefs.vpn.isNotEmpty() && running) Line(
             "VPN ${prefs.vpn}", sub = vpnState(true, true, vpn), onClick = { nav.navigate(Route.VPN) },

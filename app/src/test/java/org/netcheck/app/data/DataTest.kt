@@ -56,6 +56,23 @@ class DataTest {
         assertTrue(allowed(Rules(ownUid = 1)))
     }
 
+    @Test fun unnamedTrafficIsBlockedNextToBlockedApps() {
+        fun allowed(rules: Rules, uid: Int = -1, wifi: Boolean = true) =
+            rules.decide(uid, "9.9.9.9", 0, null, wifi, FakeLists, 1).allow
+        assertTrue(allowed(Rules(ownUid = 1)))
+        val blocked = Rules(ownUid = 1, blockedUids = setOf(10002))
+        assertFalse(allowed(blocked))
+        assertTrue(allowed(blocked, uid = 10003))
+        assertTrue(allowed(blocked.copy(blockingOn = false)))
+        val noWifi = Rules(ownUid = 1, noWifiUids = setOf(10002))
+        assertFalse(allowed(noWifi))
+        assertTrue(allowed(noWifi, wifi = false))
+        assertTrue(noWifi.isAppBlocked(10002, true))
+        assertFalse(noWifi.isAppBlocked(10002, false))
+        assertFalse(noWifi.isAppBlocked(-1, true))
+        assertFalse(noWifi.copy(blockingOn = false).isAppBlocked(10002, true))
+    }
+
     @Test fun policyOrder() {
         assertNull(all.reason(uid = 10001))
         assertNull(all.copy(blockingOn = false).reason(uid = 10002))

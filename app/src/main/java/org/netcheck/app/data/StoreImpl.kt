@@ -56,6 +56,8 @@ import org.netcheck.app.core.Store
 import org.netcheck.app.core.Totals
 import org.netcheck.app.scan.isListMatch
 import java.io.File
+import java.io.StringWriter
+import java.io.Writer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -771,20 +773,26 @@ class StoreImpl(private val context: Context) : Store {
 
     override suspend fun exportCsv(context: Context): Uri = withContext(Dispatchers.IO) {
         val file = File(context.cacheDir, "export").apply { mkdirs() }.resolve("netcheck-connections.csv")
-        file.bufferedWriter().use { out ->
-            out.write(
-                csvLine(
-                    listOf(
-                        "Time", "App", "Package", "Protocol", "Server", "Address", "Port", "Country", "Owner", "Sent bytes",
-                        "Received bytes", "Status", "Encrypted", "Tracker", "Block reason",
-                    ),
-                ),
-            )
-            db.readableDatabase.rawQuery("SELECT $CONN_COLUMNS FROM conn ORDER BY time DESC, id DESC", null).use { rows ->
-                while (rows.moveToNext()) out.write(csvLine(rows.toConn().cells()))
-            }
-        }
+        file.bufferedWriter().use { writeCsv(it, "") }
         FileProvider.getUriForFile(context, "org.netcheck.app.files", file)
+    }
+
+    override suspend fun csv(pkg: String, since: Long) = withContext(Dispatchers.IO) {
+        StringWriter().also { writeCsv(it, "WHERE pkg=? AND time>=?", pkg, since.toString()) }.toString()
+    }
+
+    private fun writeCsv(out: Writer, where: String, vararg args: String) {
+        out.write(
+            csvLine(
+                listOf(
+                    "Time", "App", "Package", "Protocol", "Server", "Address", "Port", "Country", "Owner", "Sent bytes",
+                    "Received bytes", "Status", "Encrypted", "Tracker", "Block reason",
+                ),
+            ),
+        )
+        db.readableDatabase.rawQuery("SELECT $CONN_COLUMNS FROM conn $where ORDER BY time DESC, id DESC", args).use { rows ->
+            while (rows.moveToNext()) out.write(csvLine(rows.toConn().cells()))
+        }
     }
 
     private fun Conn.cells(): List<Any?> = listOf(

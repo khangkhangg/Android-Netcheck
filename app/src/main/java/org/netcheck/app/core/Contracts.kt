@@ -22,6 +22,8 @@ object Graph {
 interface Policy {
     /** Packet thread. [host] comes from an earlier DNS answer, or from TLS SNI. */
     fun decide(uid: Int, daddr: String, dport: Int, protocol: Int, host: String?): Decision
+    /** Packet thread. True when the user cut this app off from the current network. */
+    fun isAppBlocked(uid: Int): Boolean
     /** Packet thread, for DNS questions. */
     fun isDomainBlocked(name: String): Boolean
 }
@@ -78,6 +80,8 @@ interface Store {
     suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>, first: Boolean)
     suspend fun clearHistory()
     suspend fun exportCsv(context: Context): Uri
+    /** The connections of one app that started at [since] or later. */
+    suspend fun csv(pkg: String, since: Long): String
 }
 enum class ConnFilter { ALL, UNENCRYPTED, BLOCKED, NOT_FREE }
 

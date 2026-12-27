@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.netcheck.app.core.ConnKey
 import org.netcheck.app.core.Graph
+import org.netcheck.app.engine.Debug
 import org.netcheck.app.engine.EngineImpl
 import org.netcheck.app.engine.httpPreview
 import org.netcheck.app.tailscale.Link
@@ -76,6 +78,9 @@ class ServiceSinkhole : VpnService() {
     /** Where Tailscale or the user's VPN takes traffic. Null while neither is ready. */
     @Volatile private var tunnel: Link? = null
     @Volatile private var setup: WgConfig? = null
+
+    /** The only app in the VPN, which then owns all traffic that Android does not name. */
+    @Volatile private var onlyUid = Process.INVALID_UID
 
     /** Address to name, stored once per app ("uid address") and once for all apps ("address"). */
     private val names = LruCache<String, String>(16384)
@@ -157,6 +162,13 @@ class ServiceSinkhole : VpnService() {
 
     fun recheck() {
         main.post { if (tunnelThread != null) jni_recheck(native) }
+    }
+
+    /** Main thread. Applies a started or ended [Debug] recording. */
+    fun reconnect() {
+        if (vpn == null) return
+        connect()
+        notifications.notify(NOTIFY_RUNNING, runningNotification())
     }
 
     fun startPcap(file: File) = jni_pcap(file.path, 65535, 64 * 1024 * 1024)
@@ -241,7 +253,7 @@ class ServiceSinkhole : VpnService() {
             Intent(this, ServiceSinkhole::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("Netcheck is checking your traffic")
+            .setContentTitle(Debug.session.value?.let { "Recording ${it.name}. Other apps are not checked." } ?: "Netcheck is checking your traffic")
             .setContentIntent(openApp())
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
@@ -284,16 +296,18 @@ class ServiceSinkhole : VpnService() {
             builder.addRoute(dns, if (':' in dns) 128 else 32) // the router is often the DNS server
         }
 
-        val watched = Graph.settings.state.value.watchOnly.filter { it != packageName }.count {
+        val chosen = Debug.session.value?.let { setOf(it.pkg) } ?: Graph.settings.state.value.watchOnly
+        val watched = chosen.filter { it != packageName }.mapNotNull {
             try {
                 builder.addAllowedApplication(it)
-                true
+                packageManager.getPackageUid(it, 0)
             } catch (_: PackageManager.NameNotFoundException) {
-                false
+                null
             }
         }
+        onlyUid = watched.distinct().singleOrNull() ?: Process.INVALID_UID
         // Android accepts either an allow list or a deny list. An allow list already leaves this app out.
-        if (watched == 0) builder.addDisallowedApplication(packageName)
+        if (watched.isEmpty()) builder.addDisallowedApplication(packageName)
         return builder.establish()
     }
 
@@ -337,7 +351,7 @@ class ServiceSinkhole : VpnService() {
             .toSet()
             .ifEmpty { PUBLIC_DNS }
 
-    /** Lookups through the phone's own DNS servers serve all apps, so they are never blocked or listed. */
+    /** Lookups through the phone's own DNS servers are never listed. Only those of blocked apps are dropped. */
     private fun isSystemDns(daddr: String, dport: Int) = dport == 53 && daddr in dnsServers
 
     private fun nativeExit(reason: String?) {
@@ -368,14 +382,15 @@ class ServiceSinkhole : VpnService() {
     private fun isDomainBlocked(name: String): Boolean = Graph.policy.isDomainBlocked(name.lowercase())
 
     private fun getUidQ(version: Int, protocol: Int, saddr: String, sport: Int, daddr: String, dport: Int): Int {
-        if (protocol != TCP && protocol != UDP) return Process.INVALID_UID
-        return try {
+        if (protocol != TCP && protocol != UDP) return onlyUid
+        val uid = try {
             connectivity.getConnectionOwnerUid(protocol,
                 InetSocketAddress(saddr, sport), InetSocketAddress(daddr, dport))
         } catch (e: Exception) {
             Log.w(TAG, "No owner for a connection", e)
             Process.INVALID_UID
         }
+        return if (uid == Process.INVALID_UID) onlyUid else uid
     }
 
     private fun isAddressAllowed(packet: Packet): Allowed? = try {
@@ -386,6 +401,7 @@ class ServiceSinkhole : VpnService() {
         when {
             // Without this, Android may encrypt its DNS on its own, and blocked names get through.
             packet.dport == 853 && packet.daddr in dnsServers && properties?.privateDnsServerName == null -> null
+            systemDns && Graph.policy.isAppBlocked(packet.uid) -> null
             !systemDns && !isPacketAllowed(packet) -> null
             prefs.vpn.isNotEmpty() -> throughVpn(packet, systemDns)
             !viaTailscale -> Allowed()
@@ -463,11 +479,28 @@ class ServiceSinkhole : VpnService() {
         @Volatile var instance: ServiceSinkhole? = null
             private set
 
+        fun recordingSaved(context: Context, name: String) {
+            val saved = Debug.saved.value?.uri != null
+            val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE) }
+            context.getSystemService(NotificationManager::class.java).notify(
+                NOTIFY_RECORDED,
+                Notification.Builder(context, CHANNEL)
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle(if (saved) "Recording of $name is in Download" else "Recording of $name could not be saved")
+                    .setContentText("Netcheck is back to its normal setup.")
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+
         private const val TAG = "Netcheck"
         private const val CHANNEL = "engine"
         private const val ACTION_STOP = "org.netcheck.app.STOP"
         private const val NOTIFY_RUNNING = 1
         private const val NOTIFY_STOPPED = 2
+        private const val NOTIFY_RECORDED = 3
         private const val LOOPBACK = "127.0.0.1"
         private const val TCP = 6
         private const val UDP = 17

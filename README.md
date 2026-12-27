@@ -14,7 +14,8 @@ You need Android 10 or newer. There is no root access to set up and no account t
 ### Internet traffic
 
 - Lists the connections of each app, with the server, country, network owner, data size and whether the connection was encrypted.
-- Blocks one app, or only its Wi-Fi or mobile data.
+- Blocks one app, or only its Wi-Fi or mobile data. While an app is blocked, pings and messages without an app name are blocked too, because Android does not tell who sent them.
+- Records one app for up to 5 minutes into a file in Download, so you can see what it sends.
 - Blocks a country or a server for every app.
 - Blocks known malware servers. This is on from the start.
 - Blocks ads and trackers for all apps or only the apps you choose. This is on from the start.
@@ -78,7 +79,7 @@ These are the times when Netcheck itself uses the internet or passes data on:
 - **The "Ask DNS server" button.** When you tap it on a connection, the address of that server goes to your DNS server to find its name.
 - **Reports, links and shared files.** Reports leave the phone only when you send them. The GitHub report is different in one way: GitHub gets the app's name, package name and file fingerprint as soon as you open the page.
 
-For unencrypted web requests, Netcheck saves up to the first 512 characters on the phone so that you can see what was sent. It hides sign-in headers and cookies, but the rest can be private. A raw traffic recording is not cleaned this way, so be careful who you share it with.
+For unencrypted web requests, Netcheck saves up to the first 512 characters on the phone so that you can see what was sent. It hides sign-in headers and cookies, but the rest can be private. A raw traffic or debug recording is not cleaned this way, so be careful who you share it with.
 
 ## Public lists
 
