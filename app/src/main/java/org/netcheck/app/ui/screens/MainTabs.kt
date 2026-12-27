@@ -106,7 +106,7 @@ private fun rememberVpnStart(): () -> Unit {
         text = {
             Text(
                 "Netcheck runs as a local VPN on this phone. It sends nothing about you to a server. " +
-                    "Tailscale or any other VPN turns off while Netcheck runs.",
+                    "Any other VPN app turns off while Netcheck runs. Tailscale is built in, under Settings.",
                 Modifier.verticalScroll(rememberScrollState()), color = Net.c.text, style = Net.body,
             )
         },

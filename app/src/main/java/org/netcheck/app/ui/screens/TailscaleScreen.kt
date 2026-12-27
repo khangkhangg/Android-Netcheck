@@ -1,6 +1,13 @@
 package org.netcheck.app.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,15 +24,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.netcheck.app.core.Graph
 import org.netcheck.app.tailscale.Tailscale
 import org.netcheck.app.tailscale.TailscaleStatus
 import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Line
+import org.netcheck.app.ui.MainActivity
 import org.netcheck.app.ui.NetButton
 import org.netcheck.app.ui.Section
 import org.netcheck.app.ui.SwitchLine
@@ -35,7 +47,7 @@ import org.netcheck.app.ui.theme.Net
 @Composable
 fun TailscaleScreen(nav: NavController) {
     val context = LocalContext.current
-    val links = LocalUriHandler.current
+    val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val running by Graph.engine.running.collectAsStateWithLifecycle()
     val status by Tailscale.status.collectAsStateWithLifecycle()
@@ -45,8 +57,9 @@ fun TailscaleScreen(nav: NavController) {
         if (!signingIn || !url.startsWith("https://")) return@LaunchedEffect
         signingIn = false
         try {
-            links.openUri(url)
-        } catch (_: IllegalArgumentException) {
+            context.startActivity(browserTab(url))
+            scope.launch { returnAfterSignIn(context) }
+        } catch (_: ActivityNotFoundException) {
             Toast.makeText(context, "No browser is installed.", Toast.LENGTH_LONG).show()
         }
     }
@@ -90,6 +103,20 @@ fun TailscaleScreen(nav: NavController) {
             }
         }
     }
+}
+
+/** Opens in a tab on top of Netcheck, with the accounts of the user's browser. Browsers without such tabs open normally. */
+private fun browserTab(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+
+/** Closes the tab once Tailscale accepts the phone. */
+private suspend fun returnAfterSignIn(context: Context) {
+    withTimeoutOrNull(10.minutes) {
+        Tailscale.status.first { it?.state == "Running" || it?.state == "NeedsMachineAuth" }
+    } ?: return
+    context.startActivity(
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    )
 }
 
 @Composable
