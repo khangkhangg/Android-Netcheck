@@ -37,6 +37,7 @@ import org.netcheck.app.core.ConnKey
 import org.netcheck.app.core.Graph
 import org.netcheck.app.engine.Debug
 import org.netcheck.app.engine.EngineImpl
+import org.netcheck.app.engine.hasProgram
 import org.netcheck.app.engine.httpPreview
 import org.netcheck.app.tailscale.Link
 import org.netcheck.app.tailscale.Tailscale
@@ -88,6 +89,8 @@ class ServiceSinkhole : VpnService() {
     private val askers = LruCache<String, Map<Int, Long>>(4096)
     private val serverNames = LruCache<ConnKey, String>(2048)
     private val reported = LruCache<ConnKey, Pair<Long, Boolean>>(4096)
+    /** The start of plain web answers that are not judged yet. */
+    private val heads = LruCache<ConnKey, ByteArray>(64)
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(changed: Network, new: LinkProperties) {
@@ -128,6 +131,7 @@ class ServiceSinkhole : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            Graph.settings.update { it.copy(watching = false) }
             shutdown()
             return START_NOT_STICKY
         }
@@ -139,6 +143,7 @@ class ServiceSinkhole : VpnService() {
             connect()
             syncTunnels()
         }
+        checkLock()
         return if (vpn == null) START_NOT_STICKY else START_STICKY
     }
 
@@ -157,7 +162,12 @@ class ServiceSinkhole : VpnService() {
     }
 
     fun stop() {
+        Graph.settings.update { it.copy(watching = false) }
         main.post { shutdown() }
+    }
+
+    fun checkLock() {
+        EngineImpl.locked.value = isLockdownEnabled
     }
 
     fun recheck() {
@@ -214,6 +224,7 @@ class ServiceSinkhole : VpnService() {
         if (!EngineImpl.running.value) {
             EngineImpl.startedAt.value = System.currentTimeMillis()
             EngineImpl.running.value = true
+            Graph.settings.update { it.copy(watching = true) }
         }
     }
 
@@ -242,7 +253,10 @@ class ServiceSinkhole : VpnService() {
         notifications.notify(NOTIFY_STOPPED, Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("Netcheck stopped")
-            .setContentText("$reason. Your internet works, but it is not checked.")
+            .setContentText(
+                if (EngineImpl.locked.value) "$reason. The VPN lock is on, so apps have no internet."
+                else "$reason. Your internet works, but it is not checked.",
+            )
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build())
@@ -253,7 +267,7 @@ class ServiceSinkhole : VpnService() {
             Intent(this, ServiceSinkhole::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(Debug.session.value?.let { "Recording ${it.name}. Other apps are not checked." } ?: "Netcheck is checking your traffic")
+            .setContentTitle(Debug.session.value?.let { "Recording ${it.name}. ${Debug.others(EngineImpl.locked.value)}." } ?: "Netcheck is checking your traffic")
             .setContentIntent(openApp())
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
@@ -379,7 +393,8 @@ class ServiceSinkhole : VpnService() {
         return askers.get(address).orEmpty().filterValues { it >= oldest }
     }
 
-    private fun isDomainBlocked(name: String): Boolean = Graph.policy.isDomainBlocked(name.lowercase())
+    private fun isDomainBlocked(name: String, uid: Int): Boolean =
+        Graph.policy.isDomainBlocked(name.lowercase(), if (uid == Process.INVALID_UID) onlyUid else uid)
 
     private fun getUidQ(version: Int, protocol: Int, saddr: String, sport: Int, daddr: String, dport: Int): Int {
         if (protocol != TCP && protocol != UDP) return onlyUid
@@ -457,6 +472,35 @@ class ServiceSinkhole : VpnService() {
         val decision = Graph.policy.decide(uid, daddr, dport, TCP, host)
         if (!decision.allow) Graph.store.opened(key, uid, System.currentTimeMillis(), host, decision)
         return decision.allow
+    }
+
+    /**
+     * 0 stops the download, 1 allows it, 2 also asks for the next part.
+     * [response] is part of a plain web answer, or null when the connection received a lot of data.
+     */
+    private fun isDownloadAllowed(
+        protocol: Int, uid: Int, sport: Int, daddr: String, dport: Int, response: ByteArray?, first: Boolean,
+    ): Int = try {
+        val key = ConnKey(protocol, sport, daddr, dport)
+        val old = heads.remove(key)
+        val head = response?.let { if (first || old == null) it else old + it }
+        val program = if (head == null) false else hasProgram(head)
+        when {
+            program == null -> {
+                heads.put(key, head!!)
+                2
+            }
+            head != null && !program -> 1
+            else -> {
+                val host = serverNames.get(key) ?: names.get("$uid $daddr") ?: names.get(daddr)
+                val decision = Graph.policy.decideDownload(uid, daddr, host, program)
+                if (!decision.allow) Graph.store.opened(key, uid, System.currentTimeMillis(), host, decision)
+                if (decision.allow) 1 else 0
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Download check failed", e) // a bug here must not cut off the internet
+        1
     }
 
     private fun payloadSeen(protocol: Int, sport: Int, daddr: String, dport: Int, plain: ByteArray?) {

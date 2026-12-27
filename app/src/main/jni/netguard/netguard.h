@@ -156,6 +156,7 @@ struct udp_session {
 
     uint8_t state;
     uint8_t proxied; // Netcheck: goes to Tailscale's relay
+    uint8_t large; // Netcheck: the size check was done
 };
 
 struct tcp_session {
@@ -196,12 +197,15 @@ struct tcp_session {
     uint8_t socks5;
     uint8_t proxied; // Netcheck: goes to Tailscale over SOCKS5
     uint8_t inspected; // Netcheck: first client payload was reported
+    uint8_t response; // Netcheck: 1 at the start of a plain web answer, 2 inside its first part
+    uint8_t large; // Netcheck: the size check was done
     struct segment *forward;
 };
 
 // Netcheck: running totals and payload preview
 #define USAGE_INTERVAL 2000 // milliseconds
 #define PAYLOAD_MAX 2048 // bytes
+#define DOWNLOAD_LARGE 1000000 // bytes
 
 struct ng_session {
     uint64_t usage_total; // Netcheck: bytes in the last usage report
@@ -542,7 +546,11 @@ void log_packet(const struct arguments *args, jobject jpacket);
 void dns_resolved(const struct arguments *args,
                   const char *qname, const char *aname, const char *resource, int ttl, jint uid);
 
-jboolean is_domain_blocked(const struct arguments *args, const char *name);
+jboolean is_domain_blocked(const struct arguments *args, const char *name, jint uid);
+
+int check_download(const struct arguments *args, jint protocol, jint uid, jint sport,
+                   const char *daddr, jint dport, uint64_t received,
+                   uint8_t *large, uint8_t *response, const uint8_t *data, size_t datalen);
 
 jint get_uid_q(const struct arguments *args,
                jint version,

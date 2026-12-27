@@ -31,6 +31,9 @@ class SettingsImpl(context: Context) : Settings {
                 ?: AdBlocking.entries.find { it.name == f.getString("adBlocking", null) && it != AdBlocking.OFF }
                 ?: d.adBlocking,
             blockNewApps = f.getBoolean("blockNewApps", d.blockNewApps),
+            holdSideloaded = f.getBoolean("holdSideloaded", d.holdSideloaded),
+            blockDownloads = f.getBoolean("blockDownloads", d.blockDownloads),
+            watching = f.getBoolean("watching", d.watching),
             blockUnencrypted = f.getBoolean("blockUnencrypted", d.blockUnencrypted),
             startOnBoot = f.getBoolean("startOnBoot", d.startOnBoot),
             keepDays = f.getInt("keepDays", d.keepDays),
@@ -58,6 +61,9 @@ class SettingsImpl(context: Context) : Settings {
         putBoolean("blockMalware", p.blockMalware)
         putString("ads", p.adBlocking.name)
         putBoolean("blockNewApps", p.blockNewApps)
+        putBoolean("holdSideloaded", p.holdSideloaded)
+        putBoolean("blockDownloads", p.blockDownloads)
+        putBoolean("watching", p.watching)
         putBoolean("blockUnencrypted", p.blockUnencrypted)
         putBoolean("startOnBoot", p.startOnBoot)
         putInt("keepDays", p.keepDays)

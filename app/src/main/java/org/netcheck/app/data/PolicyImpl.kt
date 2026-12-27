@@ -17,6 +17,7 @@ import org.netcheck.app.core.Graph
 import org.netcheck.app.core.Policy
 import org.netcheck.app.core.Prefs
 import org.netcheck.app.core.RuleKind
+import org.netcheck.app.scan.STORES
 
 class PolicyImpl(private val context: Context) : Policy {
     private val store = Graph.store as StoreImpl
@@ -62,13 +63,17 @@ class PolicyImpl(private val context: Context) : Policy {
 
     override fun isAppBlocked(uid: Int) = rules.isAppBlocked(uid, onWifi)
 
-    override fun isDomainBlocked(name: String): Boolean {
+    override fun decideDownload(uid: Int, daddr: String, host: String?, program: Boolean) =
+        rules.decideDownload(uid, daddr, host, program, store.installers.value)
+
+    override fun isDomainBlocked(name: String, uid: Int): Boolean {
         val r = rules
         if (!r.blockingOn) return false
         if (matchServer(name, r.servers) != null) return true
+        r.dnsAnswer(uidKey(uid), name)?.let { return !it }
         val list = if (r.blockMalware) blockableServer(Graph.lists, name) else null
         if (list != null) {
-            store.badDomain(name, list)
+            store.badDomain(name, list, uid)
             return true
         }
         return r.blockTrackerDns && Graph.lists.tracker(name) != null
@@ -83,6 +88,8 @@ class PolicyImpl(private val context: Context) : Policy {
         } || networks.values.none { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) }
         if (onWifi != before) Graph.engine.rulesChanged()
     }
+
+    private fun answerUid(pkg: String) = if (pkg.isEmpty()) ANY_UID else uidOf(context, pkg)
 
     private fun build(config: Config, prefs: Prefs): Rules {
         val on = config.rules.filter { it.enabled }
@@ -101,6 +108,11 @@ class PolicyImpl(private val context: Context) : Policy {
             trackerExceptionUids = uids { it.blocksAds(prefs.adBlocking) != adsOnAll },
             countries = on.filter { it.kind == RuleKind.COUNTRY }.associate { it.value to it.label },
             servers = on.filter { it.kind == RuleKind.SERVER }.map { it.value }.toSet(),
+            blockDownloads = prefs.blockDownloads,
+            storeUids = STORES.mapNotNull { uidOf(context, it) }.toSet(),
+            answers = config.rules.filter { it.kind == RuleKind.ALLOW }
+                .groupBy({ answerUid(it.value.substringBefore('|')) }, { it.value.substringAfter('|') to it.enabled })
+                .mapNotNull { (uid, servers) -> uid?.let { it to servers.toMap() } }.toMap(),
         )
     }
 }

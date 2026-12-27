@@ -5,7 +5,10 @@ import org.netcheck.app.core.Lists
 
 internal const val UNKNOWN_COUNTRY = "??"
 internal const val BAD_SERVER = "Known bad server"
+internal const val DOWNLOAD = "Suspicious download"
 internal const val SYSTEM_UID = 1000
+/** Answers for every app, given when Android did not name the app. */
+internal const val ANY_UID = -2
 private const val UDP = 17
 
 /** Everything a decision needs. Replaced as a whole, never changed. Uid sets contain [uidKey] values. */
@@ -23,6 +26,11 @@ internal data class Rules(
     /** Country code to name. */
     val countries: Map<String, String> = emptyMap(),
     val servers: Set<String> = emptySet(),
+    val blockDownloads: Boolean = false,
+    /** App stores, which download apps all day. */
+    val storeUids: Set<Int> = emptySet(),
+    /** Uid to servers that the user allowed (true) or blocked (false) for that app. */
+    val answers: Map<Int, Map<String, Boolean>> = emptyMap(),
 ) {
     /** DNS questions come without an app, so one exception rules out blocking them. */
     val blockTrackerDns get() = blockTrackers && trackerExceptionUids.isEmpty()
@@ -51,6 +59,11 @@ internal data class Rules(
         }
         val server = host?.let { matchServer(it, servers) } ?: daddr.takeIf { it in servers }
         if (server != null) return block("Server is blocked: $server")
+        when (answer(key, host, daddr)) {
+            true -> return ALLOW
+            false -> return block("Not allowed for this app: ${host ?: daddr}")
+            null -> Unit
+        }
         if (blockMalware) {
             // Public IP lists also contain private ranges, which would cut off the home network.
             val bad = host?.let { blockableServer(lists, it) } ?: (if (local) null else blockableServer(lists, daddr))
@@ -62,6 +75,33 @@ internal data class Rules(
             else if (protocol == UDP && dport == 443 && !local) return block("Server name is hidden, so the app tries another way")
         }
         if (blockUnencrypted && dport == 80) return block("Unencrypted connection")
+        return ALLOW
+    }
+
+    /** Null without an answer. */
+    fun answer(key: Int, host: String?, daddr: String?): Boolean? {
+        if (answers.isEmpty()) return null
+        for (uid in intArrayOf(key, ANY_UID)) {
+            val own = answers[uid] ?: continue
+            host?.let { matchServer(it, own.keys) }?.let { return own[it] }
+            daddr?.let { own[it] }?.let { return it }
+        }
+        return null
+    }
+
+    /** DNS questions can come without an app. Then the name passes when any app may use it, and the connection decides. */
+    fun dnsAnswer(key: Int, name: String): Boolean? = answer(key, name, null)
+        ?: true.takeIf { (key < 0 || key == SYSTEM_UID) && answers.keys.any { answer(it, name, null) == true } }
+
+    /** [installers] has the uids that may install other apps, with the servers that each has used before. */
+    fun decideDownload(uid: Int, daddr: String, host: String?, program: Boolean, installers: Map<Int, Set<String>>): Decision {
+        val key = uidKey(uid)
+        if (uid == ownUid || !blockingOn || !blockDownloads || isLocal(daddr) || answer(key, host, daddr) == true) return ALLOW
+        if (program) {
+            if (key != SYSTEM_UID && key !in storeUids) return block("$DOWNLOAD: app or program file without encryption")
+        } else if (installers[key]?.contains(host ?: daddr) == false) {
+            return block("$DOWNLOAD: over 1 MB from a new server")
+        }
         return ALLOW
     }
 

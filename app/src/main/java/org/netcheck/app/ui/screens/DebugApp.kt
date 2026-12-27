@@ -28,6 +28,7 @@ internal fun DebugApp(app: AppInfo) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val running by Graph.engine.running.collectAsStateWithLifecycle()
+    val locked by Graph.engine.locked.collectAsStateWithLifecycle()
     val recording by Graph.engine.recordingPcap.collectAsStateWithLifecycle()
     val session by Debug.session.collectAsStateWithLifecycle()
     val saved by Debug.saved.collectAsStateWithLifecycle()
@@ -35,7 +36,7 @@ internal fun DebugApp(app: AppInfo) {
 
     if (session?.pkg == app.pkg) {
         NetButton("Stop recording", Modifier.fillMaxWidth(), Btn.DANGER) { Debug.stop() }
-        Text("Use the app now. Other apps are not checked or blocked until the recording ends.", color = Net.c.text, style = Net.small)
+        Text("Use the app now. ${Debug.others(locked)} until the recording ends.", color = Net.c.text, style = Net.small)
     } else {
         NetButton("Debug this app", Modifier.fillMaxWidth(), enabled = running && !recording) { explain = true }
         if (!running) Text("Start Netcheck to debug an app.", color = Net.c.mute, style = Net.small)
@@ -53,7 +54,7 @@ internal fun DebugApp(app: AppInfo) {
         text = {
             Text(
                 "Netcheck records what this app sends for up to 5 minutes and saves it in Download. Its blocks stay on.\n\n" +
-                    "Your other apps keep their internet, but Netcheck does not check or block them during that time.\n\n" +
+                    "${Debug.others(locked)} during that time.\n\n" +
                     "The file can have private data. Apps with access to all your files can read it.",
                 Modifier.verticalScroll(rememberScrollState()), color = Net.c.text, style = Net.body,
             )

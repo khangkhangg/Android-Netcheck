@@ -597,8 +597,15 @@ void check_tcp_socket(const struct arguments *args,
                             parse_dns_response(args, s, buffer + 2, (size_t *) &dlen);
                         }
 
+                        // Netcheck: a stopped download gets nothing more
+                        if (!check_download(args, IPPROTO_TCP, s->tcp.uid, ntohs(s->tcp.source),
+                                            dest, ntohs(s->tcp.dest), s->tcp.received,
+                                            &s->tcp.large, &s->tcp.response,
+                                            buffer, (size_t) bytes))
+                            write_rst(args, &s->tcp);
+
                         // Forward to tun
-                        if (write_data(args, &s->tcp, buffer, (size_t) bytes) >= 0) {
+                        else if (write_data(args, &s->tcp, buffer, (size_t) bytes) >= 0) {
                             s->tcp.local_seq += bytes;
                             s->tcp.unconfirmed++;
                         }

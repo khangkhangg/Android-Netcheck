@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -55,7 +56,7 @@ import org.netcheck.app.ui.SwitchLine
 import org.netcheck.app.ui.TopBar
 import org.netcheck.app.ui.theme.Net
 
-private enum class Ask { DAYS, THEME, CLEAR }
+private enum class Ask { DAYS, THEME, CLEAR, LOCK }
 
 private val DayChoices = listOf(1 to "1 day", 7 to "7 days", 30 to "30 days")
 private val ThemeChoices = listOf(Theme.SYSTEM to "Same as the phone", Theme.DARK to "Dark", Theme.LIGHT to "Light")
@@ -67,6 +68,11 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
     val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val sources by Graph.lists.sources.collectAsStateWithLifecycle()
+    val locked by Graph.engine.locked.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(Unit) {
+        Graph.engine.checkLock()
+        onPauseOrDispose {}
+    }
     var ask by rememberSaveable { mutableStateOf<Ask?>(null) }
     var choosingApps by rememberSaveable { mutableStateOf(false) }
     if (choosingApps) {
@@ -96,6 +102,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
             title = { Text("Clear history?", style = Net.title) },
             text = { Text("This deletes the connection records, call records and alerts on this phone. You cannot undo it. Your rules stay.", style = Net.body) },
         )
+        Ask.LOCK -> VpnLockDialog { ask = null }
         null -> Unit
     }
 
@@ -119,6 +126,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
             }
             item {
                 Section("Network")
+                MoreLine("VPN lock", if (locked) "On" else "Off, blocked apps can connect while Netcheck is stopped") { ask = Ask.LOCK }
                 MoreLine("VPN", prefs.vpn.ifEmpty { if (prefs.tailscale) "Tailscale" else "Off" }) { nav.navigate(Route.VPN) }
             }
             item {

@@ -17,11 +17,14 @@ You need Android 10 or newer. There is no root access to set up and no account t
 - Blocks one app, or only its Wi-Fi or mobile data. While an app is blocked, pings and messages without an app name are blocked too, because Android does not tell who sent them.
 - Records one app for up to 5 minutes into a file in Download, so you can see what it sends.
 - Blocks a country or a server for every app.
-- Blocks known malware servers. This is on from the start.
+- Blocks known malware servers and asks you about them. This is on from the start.
+- Stops suspicious downloads, then asks you. This covers app and program files sent without encryption. It also covers more than 1 MB from a new server when the app is not from a store and may install other apps.
+- Gives new apps from outside a store no internet until you allow them, and scans them first.
+- Remembers your answer for each app and server.
 - Blocks ads and trackers for all apps or only the apps you choose. This is on from the start.
-- Can also block new apps until you allow them, and unencrypted web connections.
+- Can also block all new apps until you allow them, and unencrypted web connections.
 
-Blocking works only while Netcheck is watching.
+Blocking works only while Netcheck is watching. It starts again by itself after an update. To leave no gap, turn on Android's VPN lock. Settings, VPN lock shows the steps.
 
 ### VPN
 
@@ -60,6 +63,7 @@ Netcheck prepares a report, and you send it yourself.
 
 - Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. WireGuard and Tailscale are built in for this reason.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
+- It cannot recognize a malicious file in an encrypted download, and it cannot stop an installation. Downloads that an app hands to Android's download manager show up as Download Manager, without the name of the app.
 - It does not show traffic inside your home network, such as to a printer.
 - A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list. The risk score can also flag a safe app, because backup and remote control apps behave in similar ways.
 - Ads that come from the same server as the content still show, such as in YouTube, and websites can show an empty box where an ad was. Blocking ads can also break some apps.
@@ -87,7 +91,7 @@ For unencrypted web requests, Netcheck saves up to the first 512 characters on t
 | --- | --- |
 | Country and owner of a server | DB-IP |
 | Ads and trackers | HaGeZi, hostsVN, AdGuard, IzzyOnDroid |
-| Dangerous servers | HaGeZi, CERT Polska, Taiwan police, Spamhaus, Echap, MVT |
+| Dangerous servers | HaGeZi, hostsVN, CERT Polska, Taiwan police, Spamhaus, Echap, MVT |
 | Spyware, malware and risky loan apps | Echap, MVT and Amnesty International, AndroDR, ESET, MALVORA, PRODAFT, CERT-AGID, Lookout, Volexity, Cisco Talos, LoanWatch |
 | Spam calls | FCC, FTC complaints mirror, Bundesnetzagentur, Turkish Spam Numbers, SpamChile |
 

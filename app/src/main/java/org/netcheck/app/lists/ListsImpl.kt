@@ -265,8 +265,11 @@ class ListsImpl : Lists {
             return "Scam site on the CERT Polska list"
         }
         if (host !in NEVER_FLAG && tables[SERVERS_TW]?.hasDomain(host) == true) return "Scam site on the Taiwan police list"
+        if (host !in NEVER_FLAG && tables[SERVERS_VN]?.hasDomain(host) == true) return "Scam or malware site on the hostsVN list"
         return null
     }
+
+    override fun riskyAddress(ip: String) = parseIp(ip)?.takeIf { !it.v6 }?.let { tables[ADDRESSES]?.rangeName(it) } != null
 
     /** The country of the phone does not count, because most apps use servers close by. */
     override fun isNotFree(country: String) = country in NOT_FREE && country !in ownCountries()

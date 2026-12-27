@@ -149,8 +149,11 @@ void check_udp_socket(const struct arguments *args, const struct epoll_event *ev
                 if (ntohs(s->udp.dest) == 53)
                     parse_dns_response(args, s, buffer, (size_t *) &bytes);
 
-                // Forward to tun
-                if (write_udp(args, &s->udp, buffer, (size_t) bytes) < 0)
+                // Forward to tun. Netcheck: unless the policy stops this download
+                if (!check_download(args, IPPROTO_UDP, s->udp.uid, ntohs(s->udp.source),
+                                    dest, ntohs(s->udp.dest), s->udp.received,
+                                    &s->udp.large, NULL, NULL, 0) ||
+                    write_udp(args, &s->udp, buffer, (size_t) bytes) < 0)
                     s->udp.state = UDP_FINISHING;
                 else {
                     // Prevent too many open files

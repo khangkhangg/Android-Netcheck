@@ -7,9 +7,12 @@ import org.netcheck.app.core.Graph
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED &&
-            Graph.settings.state.value.startOnBoot &&
-            Graph.engine.prepare(context) == null
-        ) Graph.engine.start(context)
+        val prefs = Graph.settings.state.value
+        val start = when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED -> prefs.startOnBoot
+            Intent.ACTION_MY_PACKAGE_REPLACED -> prefs.watching
+            else -> false
+        }
+        if (start && Graph.engine.prepare(context) == null) Graph.engine.start(context)
     }
 }

@@ -129,6 +129,14 @@ internal fun parseDomains(input: InputStream, pick: (String) -> String = { it })
     return Table(size, hashes = sorted)
 }
 
+/** One IPv4 address per line. */
+internal fun parseAddresses(input: InputStream): Table {
+    val ips = input.bufferedReader().readLines().mapNotNull { parseIp(it.trim())?.takeIf { ip -> !ip.v6 }?.value }.distinct().sorted()
+    val v4 = RangesBuilder()
+    for (ip in ips) v4.add(ip, ip, 0)
+    return Table(ips.size, v4.build(), names = listOf("HaGeZi"))
+}
+
 /** Spamhaus DROP: one JSON object per line, and a last line about the file itself. */
 internal fun parseDrop(input: InputStream): Table {
     val ranges = input.jsonLines().mapNotNull { parseCidr(it.optString("cidr")) }.sortedBy { it.first }

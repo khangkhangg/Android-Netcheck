@@ -23,6 +23,7 @@ private object FakeLists : Lists {
     override fun owner(ip: String): String? = null
     override fun tracker(host: String) = "Ads".takeIf { host == "ads.example.com" }
     override fun badServer(hostOrIp: String) = if (hostOrIp == "family.example.com") "FamilyTool (watchware)" else "List".takeIf { hostOrIp == "ads.example.com" || hostOrIp == "192.168.1.1" }
+    override fun riskyAddress(ip: String) = false
     override fun isNotFree(country: String) = country == "CN"
     override fun countryName(country: String) = country
     override fun spywareApp(pkg: String, certificates: List<String>): String? = null
@@ -71,6 +72,34 @@ class DataTest {
         assertFalse(noWifi.isAppBlocked(10002, false))
         assertFalse(noWifi.isAppBlocked(-1, true))
         assertFalse(noWifi.copy(blockingOn = false).isAppBlocked(10002, true))
+    }
+
+    @Test fun answersCountForOneAppAndServer() {
+        val rules = Rules(ownUid = 1, blockMalware = true, answers = mapOf(10005 to mapOf("example.com" to true, "9.9.9.9" to false)))
+        assertNull(rules.reason())
+        assertEquals("Known bad server: List", rules.reason(uid = 10006))
+        assertEquals("Not allowed for this app: 9.9.9.9", rules.reason(ip = "9.9.9.9", host = null))
+        assertEquals("Server is blocked: example.com", rules.copy(servers = setOf("example.com")).reason())
+        assertEquals(true, rules.dnsAnswer(10005, "ads.example.com"))
+        assertNull(rules.dnsAnswer(10006, "ads.example.com"))
+        assertEquals(true, rules.dnsAnswer(-1, "ads.example.com"))
+        val everyApp = rules.copy(answers = mapOf(ANY_UID to mapOf("example.com" to false)))
+        assertEquals("Not allowed for this app: ads.example.com", everyApp.reason(uid = 10006))
+    }
+
+    @Test fun suspiciousDownloads() {
+        val rules = Rules(ownUid = 1, blockDownloads = true, storeUids = setOf(10007), answers = mapOf(10008 to mapOf("new.example" to true)))
+        val installers = mapOf(10005 to setOf("old.example"), 10008 to emptySet())
+        fun allowed(uid: Int, host: String, program: Boolean = false, ip: String = "1.2.3.4") =
+            rules.decideDownload(uid, ip, host, program, installers).allow
+        assertFalse(allowed(10005, "new.example"))
+        assertTrue(allowed(10005, "old.example"))
+        assertTrue("answered", allowed(10008, "new.example"))
+        assertTrue("cannot install apps", allowed(10006, "new.example"))
+        assertFalse(allowed(10006, "new.example", program = true))
+        assertTrue("store", allowed(10007, "new.example", program = true))
+        assertTrue("home network", allowed(10005, "new.example", program = true, ip = "192.168.1.5"))
+        assertTrue(rules.copy(blockDownloads = false).decideDownload(10006, "1.2.3.4", null, true, installers).allow)
     }
 
     @Test fun policyOrder() {

@@ -17,6 +17,8 @@ class EngineImpl : Engine {
     override val startedAt: StateFlow<Long?> get() = Companion.startedAt
     override val recordingPcap = MutableStateFlow(false)
 
+    override val locked: StateFlow<Boolean> get() = Companion.locked
+
     override fun prepare(context: Context): Intent? = VpnService.prepare(context)
 
     override fun start(context: Context) {
@@ -25,6 +27,10 @@ class EngineImpl : Engine {
 
     override fun stop(context: Context) {
         ServiceSinkhole.instance?.stop()
+    }
+
+    override fun checkLock() {
+        ServiceSinkhole.instance?.checkLock()
     }
 
     override fun rulesChanged() {
@@ -53,6 +59,7 @@ class EngineImpl : Engine {
     /** Written by ServiceSinkhole. A set [pcapFile] makes a restarted service continue the recording. */
     companion object {
         val running = MutableStateFlow(false)
+        val locked = MutableStateFlow(false)
         val startedAt = MutableStateFlow<Long?>(null)
         @Volatile var pcapFile: File? = null
     }

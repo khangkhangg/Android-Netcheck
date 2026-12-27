@@ -128,7 +128,13 @@ class ListsTest {
         load(
             NETWORKS to parseDrop(drop.byteInputStream()),
             SERVERS to parseDomains("bad.example\ngitlab.com\n".byteInputStream()),
+            SERVERS_VN to parseDomains("# Title\n0.0.0.0 scam.vn\n".byteInputStream()) { it.removePrefix("0.0.0.0 ") },
+            ADDRESSES to parseAddresses("5.6.7.9\n# note\n5.6.7.8\n5.6.7.8\n".byteInputStream()),
         )
+        assertEquals("Scam or malware site on the hostsVN list", lists.badServer("scam.vn"))
+        assertNull(lists.badServer("other.scam.vn"))
+        assertEquals(listOf(true, true, false), listOf("5.6.7.8", "::ffff:5.6.7.9", "5.6.7.10").map(lists::riskyAddress))
+        assertNull(lists.badServer("5.6.7.8"))
         assertEquals("Suspicious network on the Spamhaus DROP list", lists.badServer("203.0.113.255"))
         assertNull(lists.badServer("203.0.114.0"))
         assertEquals("Suspicious server on the HaGeZi threat list", lists.badServer("cdn.bad.example"))

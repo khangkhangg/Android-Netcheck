@@ -51,11 +51,21 @@ data class CountryUse(val code: String, val name: String, val notFree: Boolean, 
 data class Totals(val sent: Long, val received: Long, val connections: Int, val blocked: Int, val buckets: List<Bucket>)
 data class Bucket(val bytes: Long, val flaggedBytes: Long)
 
-data class Alert(val id: Long, val time: Long, val severity: Severity, val kind: RiskReason.Kind, val title: String, val detail: String, val pkg: String?, val connId: Long?)
+/** [ask] is what the user can decide: empty for the whole app, otherwise a server. WATCH means that nothing was blocked. */
+data class Alert(
+    val id: Long, val time: Long, val severity: Severity, val kind: RiskReason.Kind, val title: String, val detail: String,
+    val pkg: String?, val connId: Long?, val ask: String? = null,
+)
 
-enum class RuleKind { APP, COUNTRY, SERVER, NUMBER, CALL_COUNTRY }
-/** Every rule blocks. [value] is a package, country code, host or IP, or E.164 number. */
+enum class RuleKind { APP, COUNTRY, SERVER, NUMBER, CALL_COUNTRY, ALLOW }
+/**
+ * [value] is a package, country code, host or IP, or E.164 number. Every rule blocks, except ALLOW:
+ * its value comes from [answerKey], and it allows the server while enabled and blocks it while disabled.
+ */
 data class Rule(val id: Long, val kind: RuleKind, val value: String, val label: String, val enabled: Boolean)
+
+/** The answer of the user about [server] for one app, or for every app when Android did not name the app. */
+fun answerKey(pkg: String?, server: String) = "${pkg.orEmpty()}|$server"
 
 data class ScanReport(val time: Long, val appsChecked: Int, val checks: List<ScanCheck>, val found: List<AppInfo>)
 data class ScanCheck(val kind: RiskReason.Kind, val title: String, val matches: List<String>)

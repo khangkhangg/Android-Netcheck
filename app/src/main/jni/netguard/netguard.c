@@ -668,7 +668,7 @@ void dns_resolved(const struct arguments *args,
 
 static jmethodID midIsDomainBlocked = NULL;
 
-jboolean is_domain_blocked(const struct arguments *args, const char *name) {
+jboolean is_domain_blocked(const struct arguments *args, const char *name, jint uid) {
 #ifdef PROFILE_JNI
     float mselapsed;
     struct timeval start, end;
@@ -678,7 +678,7 @@ jboolean is_domain_blocked(const struct arguments *args, const char *name) {
     jclass clsService = (*args->env)->GetObjectClass(args->env, args->instance);
     ng_add_alloc(clsService, "clsService");
 
-    const char *signature = "(Ljava/lang/String;)Z";
+    const char *signature = "(Ljava/lang/String;I)Z";
     if (midIsDomainBlocked == NULL)
         midIsDomainBlocked = jniGetMethodID(args->env, clsService, "isDomainBlocked", signature);
 
@@ -686,7 +686,7 @@ jboolean is_domain_blocked(const struct arguments *args, const char *name) {
     ng_add_alloc(jname, "jname");
 
     jboolean jallowed = (*args->env)->CallBooleanMethod(
-            args->env, args->instance, midIsDomainBlocked, jname);
+            args->env, args->instance, midIsDomainBlocked, jname, uid);
     jniCheckException(args->env);
 
     (*args->env)->DeleteLocalRef(args->env, jname);
@@ -1030,6 +1030,62 @@ jboolean is_server_allowed(const struct arguments *args, jint uid, jint sport,
     (*env)->DeleteLocalRef(env, jdaddr);
     (*env)->DeleteLocalRef(env, clsService);
     return allowed;
+}
+
+static jmethodID midIsDownloadAllowed = NULL;
+
+// Netcheck: 0 stops the download, 1 allows it, 2 also asks for the next part. No data means that it is large.
+static int is_download_allowed(const struct arguments *args, jint protocol, jint uid, jint sport,
+                               const char *daddr, jint dport,
+                               const uint8_t *data, size_t datalen, jboolean first) {
+    JNIEnv *env = args->env;
+    jclass clsService = (*env)->GetObjectClass(env, args->instance);
+    if (midIsDownloadAllowed == NULL)
+        midIsDownloadAllowed = jniGetMethodID(env, clsService, "isDownloadAllowed",
+                                              "(IIILjava/lang/String;I[BZ)I");
+
+    jbyteArray jdata = NULL;
+    if (data != NULL) {
+        const jsize len = (jsize) (datalen < PAYLOAD_MAX ? datalen : PAYLOAD_MAX);
+        jdata = (*env)->NewByteArray(env, len);
+        if (jdata == NULL) {
+            jniCheckException(env);
+            (*env)->DeleteLocalRef(env, clsService);
+            return 1;
+        }
+        (*env)->SetByteArrayRegion(env, jdata, 0, len, (const jbyte *) data);
+    }
+
+    jstring jdaddr = (*env)->NewStringUTF(env, daddr);
+    jint allowed = (*env)->CallIntMethod(
+            env, args->instance, midIsDownloadAllowed,
+            protocol, uid, sport, jdaddr, dport, jdata, first);
+    if (jniCheckException(env))
+        allowed = 1;
+
+    (*env)->DeleteLocalRef(env, jdaddr);
+    if (jdata != NULL)
+        (*env)->DeleteLocalRef(env, jdata);
+    (*env)->DeleteLocalRef(env, clsService);
+    return allowed;
+}
+
+// Netcheck: returns 0 when the policy stops this download. [response] is NULL for UDP.
+int check_download(const struct arguments *args, jint protocol, jint uid, jint sport,
+                   const char *daddr, jint dport, uint64_t received,
+                   uint8_t *large, uint8_t *response, const uint8_t *data, size_t datalen) {
+    if (response != NULL && *response) {
+        const int allowed = is_download_allowed(
+                args, protocol, uid, sport, daddr, dport, data, datalen, *response == 1);
+        *response = (uint8_t) (allowed == 2 ? 2 : 0);
+        if (!allowed)
+            return 0;
+    }
+    if (!*large && received > DOWNLOAD_LARGE) {
+        *large = 1;
+        return is_download_allowed(args, protocol, uid, sport, daddr, dport, NULL, 0, 0);
+    }
+    return 1;
 }
 
 static jmethodID midPayloadSeen = NULL;

@@ -25,12 +25,17 @@ interface Policy {
     /** Packet thread. True when the user cut this app off from the current network. */
     fun isAppBlocked(uid: Int): Boolean
     /** Packet thread, for DNS questions. */
-    fun isDomainBlocked(name: String): Boolean
+    fun isDomainBlocked(name: String, uid: Int): Boolean
+    /** Packet thread. [program] is an app or program file without encryption, otherwise the data is just large. */
+    fun decideDownload(uid: Int, daddr: String, host: String?, program: Boolean): Decision
 }
 
 interface Engine {
     val running: StateFlow<Boolean>
     val startedAt: StateFlow<Long?>
+    /** True when Android lets no app connect without Netcheck. Keeps the last known state while Netcheck is off. */
+    val locked: StateFlow<Boolean>
+    fun checkLock()
     /** Null when the VPN permission is already granted. */
     fun prepare(context: Context): Intent?
     fun start(context: Context)
@@ -75,7 +80,11 @@ interface Store {
     suspend fun blockNumbers(numbers: Collection<String>)
     suspend fun setRuleEnabled(id: Long, enabled: Boolean)
     suspend fun deleteRule(id: Long)
-    suspend fun addAlert(severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long? = null)
+    suspend fun addAlert(
+        severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long? = null, ask: String? = null,
+    )
+    /** The choice of the user for [Alert.ask]. */
+    suspend fun answer(alertId: Long, allow: Boolean)
     /** Scanner results, merged into [apps]. [first] is true when there is no earlier scan to compare access with. */
     suspend fun setScanReasons(reasons: Map<String, List<RiskReason>>, first: Boolean)
     suspend fun clearHistory()
@@ -98,6 +107,8 @@ interface Lists {
     fun tracker(host: String): String?
     fun badServer(hostOrIp: String): String?
     fun isNotFree(country: String): Boolean
+    /** True for addresses that may be shared with harmless sites, so they are only worth a question. */
+    fun riskyAddress(ip: String): Boolean
 
     fun countryName(country: String): String
     /** Name of the matching spyware or stalkerware, or null. Certificates are uppercase SHA-1 or SHA-256 without colons. */
@@ -134,7 +145,7 @@ interface Settings {
 }
 data class Prefs(
     val blockingOn: Boolean = true, val blockMalware: Boolean = true, val adBlocking: AdBlocking = AdBlocking.ALL,
-    val blockNewApps: Boolean = false, val blockUnencrypted: Boolean = false, val startOnBoot: Boolean = false,
+    val blockNewApps: Boolean = false, val holdSideloaded: Boolean = true, val blockDownloads: Boolean = true, val blockUnencrypted: Boolean = false, val startOnBoot: Boolean = false,
     val keepDays: Int = 7, val watchOnly: Set<String> = emptySet(), val theme: Theme = Theme.SYSTEM,
     val notifyHighRisk: Boolean = true, val notifyCountries: Boolean = true, val notifyNewApps: Boolean = true,
     val updateOnWifiOnly: Boolean = false, val callBlocking: Boolean = true, val blockSpamCalls: Boolean = true,
@@ -144,6 +155,8 @@ data class Prefs(
     val tailnet: String = "",
     /** The chosen setup of the user's own VPN, or empty. Never on together with [tailscale]. */
     val vpn: String = "",
+    /** True from the start of the VPN until the user stops it, so an update can start it again. */
+    val watching: Boolean = false,
 )
 enum class Theme { SYSTEM, DARK, LIGHT }
 /** Which apps have ads and trackers blocked. ALL leaves out the apps that the user allowed. */

@@ -17,10 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -33,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -52,6 +57,7 @@ import org.netcheck.app.engine.Debug
 import org.netcheck.app.ui.BlockButton
 import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Empty
+import org.netcheck.app.ui.Icons
 import org.netcheck.app.ui.Line
 import org.netcheck.app.ui.NetButton
 import org.netcheck.app.ui.Route
@@ -69,6 +75,13 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val vpn by Vpn.state.collectAsStateWithLifecycle()
     val debug by Debug.session.collectAsStateWithLifecycle()
+    val locked by Graph.engine.locked.collectAsStateWithLifecycle()
+    var explainLock by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        Graph.engine.checkLock()
+        onPauseOrDispose {}
+    }
+    if (explainLock) VpnLockDialog { explainLock = false }
     val now = totals ?: return
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -76,9 +89,19 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
         else if (running) Empty("No connections yet", "Netcheck is watching. Open an app that uses the internet and its connections appear here.")
         else Empty("Netcheck is stopped", "Start it to list which apps contact which countries.", "Start", onStart)
 
+        if (!running && locked) Line(
+            "Your apps may have no internet", sub = "The VPN lock was on. Start Netcheck, or turn the lock off.",
+            onClick = { explainLock = true },
+        )
+        // With the lock on, the apps that are not watched would lose their internet.
+        if (running && !locked && prefs.watchOnly.isEmpty()) Line(
+            "Turn on the VPN lock", sub = "Blocked apps can connect while Netcheck restarts or updates",
+            onClick = { explainLock = true }, left = { Icon(Icons.Locked, null, tint = Net.c.watch) },
+            right = { Icon(Icons.Chevron, null, tint = Net.c.mute) },
+        )
         debug?.let {
             Line(
-                "Recording ${it.name}", sub = "Other apps are not checked or blocked",
+                "Recording ${it.name}", sub = Debug.others(locked),
                 right = { NetButton("Stop", kind = Btn.DANGER) { Debug.stop() } },
             )
         }

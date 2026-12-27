@@ -69,6 +69,9 @@ object Debug {
         }
     }
 
+    /** What a recording means for the other apps. The VPN lock cuts off every app outside the VPN. */
+    fun others(locked: Boolean) = if (locked) "Other apps have no internet" else "Other apps are not checked or blocked"
+
     fun stop() {
         session.value = null
     }

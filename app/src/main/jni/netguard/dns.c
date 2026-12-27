@@ -184,7 +184,8 @@ void parse_dns_response(const struct arguments *args, const struct ng_session *s
         }
 
         if (qcount > 0 &&
-            (svcb || is_domain_blocked(args, qname))) {
+            (svcb || is_domain_blocked(args, qname,
+                                      s->protocol == IPPROTO_UDP ? s->udp.uid : s->tcp.uid))) {
             dns->qr = 1;
             dns->aa = 0;
             dns->tc = 0;

@@ -7,11 +7,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.getStringOrNull
 import org.netcheck.app.core.AdBlocking
+import org.netcheck.app.core.Alert
 import org.netcheck.app.core.Conn
 import org.netcheck.app.core.ConnStatus
 import org.netcheck.app.core.Graph
+import org.netcheck.app.core.RiskReason
 import org.netcheck.app.core.Rule
 import org.netcheck.app.core.RuleKind
+import org.netcheck.app.core.Severity
 
 internal data class AppChoice(
     val wifi: Boolean = true, val mobile: Boolean = true, val blockTrackers: Boolean = false, val kept: Boolean = false,
@@ -29,7 +32,7 @@ internal data class Config(val rules: List<Rule>, val apps: Map<String, AppChoic
     val blockedApps = rules.filter { it.enabled && it.kind == RuleKind.APP }.map { it.value }.toSet()
 }
 
-internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 4) {
+internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 5) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -51,7 +54,7 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
             """CREATE TABLE slot(slot INTEGER PRIMARY KEY, sent INTEGER NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0,
                 flagged INTEGER NOT NULL DEFAULT 0, connections INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0)""",
             """CREATE TABLE alert(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, severity TEXT NOT NULL, kind TEXT NOT NULL,
-                title TEXT NOT NULL, detail TEXT NOT NULL, pkg TEXT, conn INTEGER)""",
+                title TEXT NOT NULL, detail TEXT NOT NULL, pkg TEXT, conn INTEGER, ask TEXT)""",
             "CREATE INDEX alert_time ON alert(time)",
             """CREATE TABLE rule(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, label TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1, UNIQUE(kind, value))""",
@@ -63,6 +66,7 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 5) db.execSQL("ALTER TABLE alert ADD COLUMN ask TEXT")
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE conn ADD COLUMN sent_off INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE conn ADD COLUMN received_off INTEGER NOT NULL DEFAULT 0")
@@ -103,6 +107,13 @@ internal fun Cursor.toConn() = Conn(
     status = ConnStatus.valueOf(getString(15)), encrypted = if (isNull(16)) null else getInt(16) != 0,
     tracker = getStringOrNull(17), blockReason = getStringOrNull(18), preview = getStringOrNull(19),
     askedBy = getStringOrNull(20),
+)
+
+internal const val ALERT_COLUMNS = "id, time, severity, kind, title, detail, pkg, conn, ask"
+
+internal fun Cursor.toAlert() = Alert(
+    getLong(0), getLong(1), Severity.valueOf(getString(2)), RiskReason.Kind.valueOf(getString(3)),
+    getString(4), getString(5), getStringOrNull(6), if (isNull(7)) null else getLong(7), getStringOrNull(8),
 )
 
 /** Makes % and _ plain characters. Use with ESCAPE '\'. */

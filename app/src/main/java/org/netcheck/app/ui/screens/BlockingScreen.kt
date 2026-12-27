@@ -61,6 +61,7 @@ fun BlockingScreen(nav: NavController, onMenu: () -> Unit) {
     val apps by Graph.store.apps.collectAsStateWithLifecycle(null)
     val allRules by Graph.store.rules.collectAsStateWithLifecycle(emptyList())
     val rules = allRules.filter { it.kind == RuleKind.APP || it.kind == RuleKind.COUNTRY || it.kind == RuleKind.SERVER }
+    val answers = allRules.filter { it.kind == RuleKind.ALLOW }
     var adding by rememberSaveable { mutableStateOf(false) }
     if (adding) {
         AddRule(rules, { adding = false }) { kind, value, label ->
@@ -85,7 +86,13 @@ fun BlockingScreen(nav: NavController, onMenu: () -> Unit) {
                     Graph.settings.update { it.copy(blockMalware = on) }
                 }
                 MoreLine("Ads and trackers", adState(prefs.adBlocking, apps)) { nav.navigate(Route.ADS) }
-                SwitchLine("New apps", prefs.blockNewApps, "Blocked until you allow them") { on ->
+                SwitchLine("Suspicious downloads", prefs.blockDownloads, "Stops them, then asks you") { on ->
+                    Graph.settings.update { it.copy(blockDownloads = on) }
+                }
+                SwitchLine("New apps from outside a store", prefs.holdSideloaded, "Blocked until you allow them") { on ->
+                    Graph.settings.update { it.copy(holdSideloaded = on) }
+                }
+                SwitchLine("All new apps", prefs.blockNewApps, "Blocked until you allow them") { on ->
                     Graph.settings.update { it.copy(blockNewApps = on) }
                 }
                 SwitchLine("Unencrypted connections", prefs.blockUnencrypted, "May break older apps") { on ->
@@ -98,25 +105,39 @@ fun BlockingScreen(nav: NavController, onMenu: () -> Unit) {
                 )
             }
             items(rules, key = { it.id }) { rule ->
-                Box {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            SwitchLine(
-                                rule.label, rule.enabled,
-                                when (rule.kind) {
-                                    RuleKind.APP -> "App, all internet"
-                                    RuleKind.COUNTRY -> "Country, every app"
-                                    else -> "Server, every app"
-                                },
-                                { if (rule.kind == RuleKind.APP) AppIcon(rule.value, rule.label) else Tile(rule.value.take(2)) },
-                            ) { on -> scope.launch { Graph.store.setRuleEnabled(rule.id, on) } }
-                        }
-                        IconAction(Icons.Trash, "Delete rule for ${rule.label}") { scope.launch { Graph.store.deleteRule(rule.id) } }
-                    }
-                    HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = Net.c.line)
-                }
+                RuleLine(
+                    rule, rule.label,
+                    when (rule.kind) {
+                        RuleKind.APP -> "App, all internet"
+                        RuleKind.COUNTRY -> "Country, every app"
+                        else -> "Server, every app"
+                    },
+                    { if (rule.kind == RuleKind.APP) AppIcon(rule.value, rule.label) else Tile(rule.value.take(2)) },
+                )
+            }
+            if (answers.isNotEmpty()) item { Section("Servers you decided about") }
+            items(answers, key = { it.id }) { rule ->
+                val (pkg, server) = rule.value.split('|', limit = 2)
+                RuleLine(
+                    rule, server, if (rule.enabled) "Allowed for ${rule.label}" else "Blocked for ${rule.label}",
+                    { AppIcon(pkg, rule.label) },
+                )
             }
         }
+    }
+}
+/** A switch with a delete button. The switch is on while the rule applies, and for an answer while the server is allowed. */
+@Composable
+private fun RuleLine(rule: Rule, title: String, sub: String, left: @Composable () -> Unit) {
+    val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
+    Box {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                SwitchLine(title, rule.enabled, sub, left) { on -> scope.launch { Graph.store.setRuleEnabled(rule.id, on) } }
+            }
+            IconAction(Icons.Trash, "Delete rule for $title") { scope.launch { Graph.store.deleteRule(rule.id) } }
+        }
+        HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = Net.c.line)
     }
 }
 

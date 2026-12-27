@@ -14,6 +14,8 @@ The app downloads each list straight to the phone. It sends only a normal web re
 | [Echap stalkerware indicators](https://github.com/AssoEchap/stalkerware-indicators) | Spyware apps, files and servers | 5,928 indicators | CC BY 4.0 | Echap |
 | [MVT indicators](https://github.com/mvt-project/mvt-indicators) | Government spyware | 5,339 indicators | MIT, [Amnesty files](https://github.com/AmnestyTech/investigations) CC BY 2.0 | MVT project and Amnesty International |
 | [HaGeZi threat feed, medium](https://github.com/hagezi/dns-blocklists) | Suspicious servers | 260,010 domains | GPL-3.0 | HaGeZi |
+| [hostsVN threat](https://github.com/bigdargon/hostsVN) | Scam and malware sites in Vietnam, exact names only | 4,979 domains | MIT | BigDargon |
+| [HaGeZi threat addresses](https://github.com/hagezi/dns-blocklists) | Dangerous addresses, only asks | 38,723 addresses | GPL-3.0 | HaGeZi |
 | [Spamhaus DROP](https://www.spamhaus.org/drop/terms/) | Networks run by criminals | 1,769 ranges | Free with credit | (c) The Spamhaus Project |
 | [FTC complaints mirror](https://github.com/usacallerlookup/ftc-robocall-dataset) | US spam numbers with 3 or more complaints | About 5,000 numbers | CC0 | usacallerlookup, FTC |
 | [Bundesnetzagentur measures](https://www.bundesnetzagentur.de/DE/Vportal/TK/Aerger/Aktuelles/Ma%C3%9Fnahmen/start_RM.html) | German numbers, last 6 months, warning only | About 1,200 numbers | CC BY-ND 4.0 | Bundesnetzagentur |

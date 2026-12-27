@@ -14,14 +14,15 @@ import org.netcheck.app.core.scoreOf
 
 internal const val SYSTEM_PKG = "android"
 internal const val UNKNOWN_PKG = "unknown"
+private const val DOWNLOADS_PKG = "com.android.providers.downloads"
 
 internal data class Installed(
     val pkg: String, val uid: Int, val name: String, val system: Boolean,
 )
 
 internal class Index(val byPkg: Map<String, Installed>) {
-    /** Apps that share a uid cannot be told apart, so the first by name stands for all of them. */
-    val byUid = byPkg.values.groupBy { it.uid }.mapValues { (_, apps) -> apps.minBy { it.pkg } }
+    /** Apps that share a uid cannot be told apart, so one stands for all of them: the one with the traffic, or the first by name. */
+    val byUid = byPkg.values.groupBy { it.uid }.mapValues { (_, apps) -> apps.find { it.pkg == DOWNLOADS_PKG } ?: apps.minBy { it.pkg } }
 }
 
 /** One group of connections with the same app, country, tracker and status. */

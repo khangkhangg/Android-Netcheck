@@ -62,7 +62,7 @@ private const val TAG = "Scanner"
 private const val DAY = 24 * 60 * 60 * 1000L
 private const val SAVE_EVERY = 20
 private const val ADMINS_EVERY = 300_000L
-private val STORES = setOf(
+internal val STORES = setOf(
     "com.android.vending", "com.amazon.venezia", "org.fdroid.fdroid", "com.aurora.store",
     "com.sec.android.app.samsungapps", "com.huawei.appmarket", "com.xiaomi.mipicks", "com.lge.lgworld",
 )
@@ -217,7 +217,7 @@ class ScannerImpl : Scanner {
         for ((pkg, list) in reasons) for (reason in list) {
             if (!reason.isListMatch || (pkg to reason.kind) in known) continue
             val what = if (reason.title == MONITORING_APP) "is a monitoring app" else reason.title.replaceFirstChar { it.lowercase() }
-            Graph.store.addAlert(Severity.HIGH, reason.kind, "${names[pkg]} $what", reason.detail, pkg)
+            Graph.store.addAlert(Severity.HIGH, reason.kind, "${names[pkg]} $what", reason.detail, pkg, ask = "")
         }
         val result = ScanReport(
             time = System.currentTimeMillis(),

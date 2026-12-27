@@ -40,7 +40,9 @@ internal val APP_LISTS = listOf(SPYWARE, SPYWARE_MVT, ANDRODR, ESET, MALVORA, AN
 internal const val SERVERS = "servers"
 internal const val SERVERS_PL = "servers_pl"
 internal const val SERVERS_TW = "servers_tw"
+internal const val SERVERS_VN = "servers_vn"
 internal const val NETWORKS = "networks"
+internal const val ADDRESSES = "addresses"
 
 /**
  * [urls] are tried in order when the site answers "not found". [monthly] files never change once published.
@@ -216,6 +218,14 @@ internal val SOURCES = listOf(
         maxMb = 30, minEntries = 50_000, days = 7,
         urls = { listOf("https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/29E8E643-88ED-4952-B21E-BD42A3B7108C/resource/0DF5484C-F095-4E6E-BC4A-7978C45C9A88/download") },
     ) { input, _ -> parseDomains(input) { it.split(',', limit = 3).getOrElse(1) { "" } } },
+    Source(
+        info(SERVERS_VN, "hostsVN threat", "Finds scam and malware sites in Vietnam", "https://github.com/bigdargon/hostsVN", "MIT"),
+        maxMb = 5, minEntries = 1000, urls = raw("bigdargon/hostsVN/master/extensions/threat/hosts"),
+    ) { input, _ -> parseDomains(input) { it.removePrefix("0.0.0.0 ") } },
+    Source(
+        info(ADDRESSES, "HaGeZi threat addresses", "Asks about dangerous addresses", "https://github.com/hagezi/dns-blocklists", "GPL-3.0"),
+        maxMb = 5, minEntries = 5000, urls = raw("hagezi/dns-blocklists/main/ips/tif.txt"),
+    ) { input, _ -> parseAddresses(input) },
     Source(
         info(NETWORKS, "Spamhaus DROP", "Finds networks run by criminals", "https://www.spamhaus.org/drop/terms/", "Free with credit, (c) The Spamhaus Project"),
         maxMb = 2, minEntries = 300, urls = { listOf("https://www.spamhaus.org/drop/drop_v4.json") },

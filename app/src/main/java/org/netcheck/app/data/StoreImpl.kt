@@ -1,5 +1,6 @@
 package org.netcheck.app.data
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
@@ -54,6 +56,9 @@ import org.netcheck.app.core.RuleKind
 import org.netcheck.app.core.Severity
 import org.netcheck.app.core.Store
 import org.netcheck.app.core.Totals
+import org.netcheck.app.core.answerKey
+import org.netcheck.app.scan.STORES
+import org.netcheck.app.scan.installer
 import org.netcheck.app.scan.isListMatch
 import java.io.File
 import java.io.StringWriter
@@ -66,6 +71,8 @@ import java.util.Locale
 private const val DAY = 86_400_000L
 private const val SLOT = 300_000L
 private const val MINUTE = 60_000L
+private const val HOUR = 3_600_000L
+private const val BLOCKED_SERVER = "Blocked a known bad server"
 private const val CHANNEL = "alerts"
 
 /** Late packets can still belong to a connection this long after it closed. */
@@ -95,6 +102,8 @@ class StoreImpl(private val context: Context) : Store {
     internal val index = MutableStateFlow<Index?>(null)
     private val scan = MutableStateFlow<Map<String, List<RiskReason>>>(emptyMap())
     private val behavior = MutableStateFlow<Reasons>(emptyMap())
+    /** Apps from outside a store that may install other apps: uid to the servers used before. */
+    internal val installers = MutableStateFlow<Map<Int, Set<String>>>(emptyMap())
     private val traffic = MutableStateFlow(0)
     private val alertChanges = MutableStateFlow(0)
 
@@ -105,6 +114,9 @@ class StoreImpl(private val context: Context) : Store {
     private val seen = HashSet<String>()
     private val notifications = ArrayList<Alert>()
     private var newAlerts = false
+    private var newRules = false
+    /** New apps without internet that wait for their first scan, with their alert. */
+    private val held = HashMap<String, Long>()
     private var slot = Slot()
     private var trimmed = 0L
     private var behaviorChecked = 0L
@@ -131,6 +143,7 @@ class StoreImpl(private val context: Context) : Store {
         var touched = time
         var warnedUnencrypted = false
         var warnedServer = false
+        var riskyAddress = false
     }
 
     private class Slot {
@@ -157,6 +170,7 @@ class StoreImpl(private val context: Context) : Store {
                 scope.launch(writer) {
                     if (isNew) appInstalled(pkg)
                     index.value = loadIndex(context)
+                    findInstallers()
                 }
             }
         }
@@ -214,6 +228,8 @@ class StoreImpl(private val context: Context) : Store {
             conn.ended = time
             slot.blocked++
         }
+        conn.riskyAddress = decision.allow && Graph.settings.state.value.blockMalware && !isLocal(key.daddr) &&
+            Graph.lists.riskyAddress(key.daddr) && !isAnswered(app.pkg, key.daddr)
         live[key] = conn
         dirty.add(conn)
     }
@@ -243,9 +259,15 @@ class StoreImpl(private val context: Context) : Store {
         if (closed) close(it, System.currentTimeMillis())
     }
 
-    /** DNS questions come without an app, so the alert has none. */
-    internal fun badDomain(name: String, list: String) = enqueue {
-        alert(Severity.HIGH, RiskReason.Kind.MALWARE, "Blocked a known bad server", "$name, on the list $list", null, null)
+    internal fun badDomain(name: String, list: String, uid: Int) = enqueue {
+        val app = if (uid < 0 || uidKey(uid) == SYSTEM_UID) null else appFor(uid)
+        alert(Severity.HIGH, RiskReason.Kind.MALWARE, BLOCKED_SERVER, serverDetail(app?.name, name, list), app?.pkg, null, ask = name)
+    }
+
+    private fun serverDetail(app: String?, server: String, why: String) = "$server for ${app ?: "an app"}. $why"
+
+    private fun isAnswered(pkg: String, server: String) = config.value.rules.any {
+        it.kind == RuleKind.ALLOW && (it.value == answerKey(pkg, server) || it.value == answerKey(null, server))
     }
 
     private fun enqueue(work: () -> Unit) {
@@ -312,6 +334,10 @@ class StoreImpl(private val context: Context) : Store {
         }
         dirty.clear()
         slot = Slot()
+        if (newRules) {
+            newRules = false
+            config.value = db.config()
+        }
         postNotifications()
         traffic.update { it + 1 }
     }
@@ -337,7 +363,28 @@ class StoreImpl(private val context: Context) : Store {
         }
         if (c.reason?.startsWith(BAD_SERVER) == true && !c.warnedServer) {
             c.warnedServer = true
-            alert(Severity.HIGH, RiskReason.Kind.MALWARE, "Blocked a known bad server", "From ${c.app}: ${c.host ?: c.key.daddr}", c.pkg, c.id)
+            val server = c.host ?: c.key.daddr
+            val why = c.reason.orEmpty().removePrefix("$BAD_SERVER: ")
+            alert(Severity.HIGH, RiskReason.Kind.MALWARE, BLOCKED_SERVER, serverDetail(c.app, server, why), c.pkg, c.id, ask = server)
+        }
+        if (c.reason?.startsWith(DOWNLOAD) == true && !c.warnedServer) {
+            c.warnedServer = true
+            val server = c.host ?: c.key.daddr
+            // Blocks the next try too, until the user allows the server.
+            putRule(RuleKind.ALLOW, answerKey(c.pkg, server), c.app, enabled = false)
+            newRules = true
+            val why = c.reason.orEmpty().removePrefix("$DOWNLOAD: ").replaceFirstChar(Char::uppercase)
+            alert(Severity.HIGH, RiskReason.Kind.MALWARE, "Stopped a download by ${c.app}", "From $server. $why", c.pkg, c.id, ask = server)
+        }
+        if (c.riskyAddress && c.status != ConnStatus.BLOCKED) {
+            c.riskyAddress = false
+            val title = "${c.app} contacted a dangerous address"
+            // One question per app and day, because some apps contact many addresses.
+            if (!db.exists("SELECT 1 FROM alert WHERE time>=? AND title=? LIMIT 1", today(), title)) alert(
+                Severity.WATCH, RiskReason.Kind.MALWARE, title,
+                "${c.key.daddr} is on the HaGeZi list. Not blocked yet",
+                c.pkg, c.id, Graph.settings.state.value.notifyHighRisk, c.key.daddr,
+            )
         }
         if (c.encrypted == false && c.notFree && !c.warnedUnencrypted) {
             c.warnedUnencrypted = true
@@ -380,6 +427,7 @@ class StoreImpl(private val context: Context) : Store {
             .filterKeys { index.value?.byPkg?.get(it)?.system == false }
         val before = merge(scan.value, behavior.value)
         behavior.value = found
+        findInstallers()
         warn(before, merge(scan.value, found))
     }
 
@@ -406,6 +454,21 @@ class StoreImpl(private val context: Context) : Store {
     /** [alert] repeats each day. This one stays quiet as long as the first alert is kept. */
     private fun alertOnce(severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String) {
         if (!db.exists("SELECT 1 FROM alert WHERE title=? AND pkg=? LIMIT 1", title, pkg)) alert(severity, kind, title, detail, pkg, null)
+    }
+
+    private fun findInstallers() {
+        val apps = index.value ?: return
+        val pm = context.packageManager
+        val before = System.currentTimeMillis() - HOUR
+        installers.value = pm.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter {
+            val pkg = it.packageName
+            Manifest.permission.REQUEST_INSTALL_PACKAGES in it.requestedPermissions.orEmpty() && pkg !in STORES &&
+                apps.byPkg[pkg]?.system == false && config.value.apps[pkg]?.kept != true && installer(pm, pkg) !in STORES
+        }.mapNotNull { apps.byPkg[it.packageName]?.uid }.associateWith { uid ->
+            db.query(
+                "SELECT DISTINCT COALESCE(host, daddr) FROM conn WHERE uid=? AND status<>'BLOCKED' AND time<?", uid, before,
+            ) { it.getString(0) }.toSet()
+        }
     }
 
     private fun saveSlot(sql: SQLiteDatabase, id: Long) {
@@ -452,15 +515,23 @@ class StoreImpl(private val context: Context) : Store {
     private fun appInstalled(pkg: String) {
         val name = loadApp(context, pkg)?.name ?: return
         val prefs = Graph.settings.state.value
-        if (prefs.blockNewApps) {
+        val outside = installer(context.packageManager, pkg) !in STORES
+        val hold = prefs.blockNewApps || prefs.holdSideloaded && outside
+        if (hold) {
             putRule(RuleKind.APP, pkg, name)
             config.value = db.config()
         }
         // shortcut: no alert kind exists for new apps, replace SIDELOADED when Models.kt gets one.
-        alert(
+        val id = alert(
             Severity.WATCH, RiskReason.Kind.SIDELOADED, "New app installed: $name",
-            if (prefs.blockNewApps) "Blocked until you allow it" else "Not blocked", pkg, null, prefs.notifyNewApps,
+            when {
+                !hold -> "Not blocked"
+                outside -> "Not from a known app store. No internet until you allow it"
+                else -> "No internet until you allow it"
+            },
+            pkg, null, prefs.notifyNewApps, if (hold) "" else null, repeats = true,
         )
+        if (hold && id != null) held[pkg] = id
         postNotifications()
     }
 
@@ -472,23 +543,24 @@ class StoreImpl(private val context: Context) : Store {
     /** At most one per app and cause per day. The title is the cause. */
     private fun alert(
         severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long?,
-        notify: Boolean = mayNotify(severity, kind),
-    ) {
+        notify: Boolean = mayNotify(severity, kind), ask: String? = null, repeats: Boolean = false,
+    ): Long? {
         val repeat = db.exists(
-            "SELECT 1 FROM alert WHERE time>=? AND kind=? AND title=? AND COALESCE(pkg, detail)=? LIMIT 1",
-            today(), kind.name, title, pkg ?: detail,
+            "SELECT 1 FROM alert WHERE time>=? AND kind=? AND title=? AND COALESCE(pkg, detail)=? AND COALESCE(ask, '')=? LIMIT 1",
+            today(), kind.name, title, pkg ?: detail, ask.orEmpty(),
         )
-        if (repeat) return
+        if (repeat && !repeats) return null
         val now = System.currentTimeMillis()
         val id = db.writableDatabase.insertOrThrow(
             "alert", null,
             contentValuesOf(
                 "time" to now, "severity" to severity.name, "kind" to kind.name, "title" to title, "detail" to detail,
-                "pkg" to pkg, "conn" to connId,
+                "pkg" to pkg, "conn" to connId, "ask" to ask,
             ),
         )
-        if (notify) notifications.add(Alert(id, now, severity, kind, title, detail, pkg, connId))
+        if (notify) notifications.add(Alert(id, now, severity, kind, title, detail, pkg, connId, ask))
         newAlerts = true
+        return id
     }
 
     /** Call after the transaction, because readers only see saved alerts. */
@@ -505,16 +577,18 @@ class StoreImpl(private val context: Context) : Store {
                 manager.notify(
                     CHANNEL, it.id.toInt(),
                     Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_warning)
-                        .setContentTitle(it.title).setContentText(it.detail).setContentIntent(open).setAutoCancel(true).build(),
+                        .setContentTitle(it.title).setContentText(it.detail).setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+                        .setStyle(Notification.BigTextStyle().bigText(it.detail))
+                        .apply { alertActions(context, it, it.pkg in config.value.blockedApps).forEach(::addAction) }.build(),
                 )
             }
         }
         notifications.clear()
     }
 
-    private fun putRule(kind: RuleKind, value: String, label: String) {
+    private fun putRule(kind: RuleKind, value: String, label: String, enabled: Boolean = true) {
         db.writableDatabase.insertWithOnConflict(
-            "rule", null, contentValuesOf("kind" to kind.name, "value" to value, "label" to label, "enabled" to true),
+            "rule", null, contentValuesOf("kind" to kind.name, "value" to value, "label" to label, "enabled" to enabled),
             SQLiteDatabase.CONFLICT_REPLACE,
         )
     }
@@ -566,12 +640,7 @@ class StoreImpl(private val context: Context) : Store {
     }.shared()
 
     override val alerts = alertChanges.map {
-        db.query("SELECT id, time, severity, kind, title, detail, pkg, conn FROM alert ORDER BY time DESC, id DESC LIMIT 500") {
-            Alert(
-                it.getLong(0), it.getLong(1), Severity.valueOf(it.getString(2)), RiskReason.Kind.valueOf(it.getString(3)),
-                it.getString(4), it.getString(5), it.getStringOrNull(6), if (it.isNull(7)) null else it.getLong(7),
-            )
-        }
+        db.query("SELECT $ALERT_COLUMNS FROM alert ORDER BY time DESC, id DESC LIMIT 500") { it.toAlert() }
     }.shared()
 
     override val rules = config.map { it.rules }.distinctUntilChanged()
@@ -684,7 +753,21 @@ class StoreImpl(private val context: Context) : Store {
         if (turnOn) Graph.settings.update { it.copy(adBlocking = AdBlocking.CHOSEN) }
     }
 
-    override suspend fun setKept(pkg: String, kept: Boolean) = edit { choose(listOf(pkg)) { it.copy(kept = kept) } }
+    override suspend fun setKept(pkg: String, kept: Boolean) {
+        edit { choose(listOf(pkg)) { it.copy(kept = kept) } }
+        withContext(writer) { findInstallers() }
+    }
+
+    override suspend fun answer(alertId: Long, allow: Boolean) {
+        val alert = db.query("SELECT $ALERT_COLUMNS FROM alert WHERE id=?", alertId) { it.toAlert() }.firstOrNull() ?: return
+        val server = alert.ask ?: return
+        val name = alert.pkg?.let { index.value?.byPkg?.get(it)?.name ?: storedApp(it)?.second ?: it } ?: "every app"
+        edit {
+            if (server.isNotEmpty()) putRule(RuleKind.ALLOW, answerKey(alert.pkg, server), name, enabled = allow)
+            else alert.pkg?.let { putBlock(it, !allow) }
+        }
+        context.getSystemService(NotificationManager::class.java).cancel(CHANNEL, alertId.toInt())
+    }
 
     override suspend fun setCountryAllowed(code: String, allowed: Boolean) {
         if (allowed) {
@@ -698,7 +781,7 @@ class StoreImpl(private val context: Context) : Store {
         val clean = when (kind) {
             RuleKind.COUNTRY, RuleKind.CALL_COUNTRY -> value.trim().uppercase()
             RuleKind.SERVER -> value.trim().lowercase().removePrefix("*.").trim('.')
-            RuleKind.APP, RuleKind.NUMBER -> value.trim()
+            RuleKind.APP, RuleKind.NUMBER, RuleKind.ALLOW -> value.trim()
         }
         if (clean.isEmpty() || clean == UNKNOWN_COUNTRY) return
         val name = label.ifBlank { if (kind == RuleKind.COUNTRY || kind == RuleKind.CALL_COUNTRY) Graph.lists.countryName(clean) else clean }
@@ -715,9 +798,11 @@ class StoreImpl(private val context: Context) : Store {
 
     override suspend fun deleteRule(id: Long) = edit { db.writableDatabase.delete("rule", "id=?", arrayOf(id.toString())) }
 
-    override suspend fun addAlert(severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long?) {
+    override suspend fun addAlert(
+        severity: Severity, kind: RiskReason.Kind, title: String, detail: String, pkg: String?, connId: Long?, ask: String?,
+    ) {
         withContext(writer) {
-            alert(severity, kind, title, detail, pkg, connId)
+            alert(severity, kind, title, detail, pkg, connId, ask = ask)
             postNotifications()
         }
     }
@@ -734,9 +819,34 @@ class StoreImpl(private val context: Context) : Store {
                 }
             }
             scan.value = reasons.filterValues { it.isNotEmpty() }
+            blockMalware(old)
+            reportHeld()
             if (!first) reasons.forEach { (pkg, list) -> alertNewAccess(pkg, list.filter { it.isAccess } - old[pkg].orEmpty().toSet()) }
             warn(merge(old, behavior.value), merge(scan.value, behavior.value))
             postNotifications()
+        }
+    }
+
+    /** Stalkerware only gets a question, because an app that goes silent can alert the person who installed it. */
+    private fun blockMalware(old: Reasons) {
+        fun isMalware(list: List<RiskReason>?) = list.orEmpty().any { it.kind == RiskReason.Kind.MALWARE }
+        if (!Graph.settings.state.value.blockMalware) return
+        val found = scan.value.filter { (pkg, list) -> isMalware(list) && !isMalware(old[pkg]) && config.value.apps[pkg]?.kept != true }
+        found.keys.forEach { putBlock(it, true) }
+        if (found.isNotEmpty()) config.value = db.config()
+    }
+
+    /** Adds the scan result to the alert about a new app. */
+    private fun reportHeld() {
+        for (pkg in held.keys.filter { it in scan.value }) {
+            val id = held.remove(pkg)
+            val signs = scan.value.getValue(pkg).filter { it.kind != RiskReason.Kind.SIDELOADED }.joinToString { it.title }
+            val detail = "No internet until you allow it. " + if (signs.isEmpty()) "Only its source is unusual" else "Scan: $signs"
+            db.writableDatabase.update("alert", contentValuesOf("detail" to detail), "id=?", arrayOf(id.toString()))
+            if (Graph.settings.state.value.notifyNewApps && pkg in config.value.blockedApps) {
+                db.query("SELECT $ALERT_COLUMNS FROM alert WHERE id=?", id!!) { it.toAlert() }.forEach(notifications::add)
+            }
+            newAlerts = true
         }
     }
 

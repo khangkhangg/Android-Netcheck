@@ -118,6 +118,8 @@ static int inspect_tcp(const struct arguments *args, const uint8_t *pkt, const s
         cur->tcp.inspected = 1;
         report_payload(args, IPPROTO_TCP, sport, dest, dport, data, datalen);
     }
+    if (datalen > 5 && (memcmp(data, "GET ", 4) == 0 || memcmp(data, "POST ", 5) == 0))
+        cur->tcp.response = 1;
 
     char server_name[TLS_SNI_LENGTH + 1];
     if (!get_sni(data, (uint16_t) datalen, server_name))
