@@ -4,6 +4,11 @@ Netcheck is a free Android app that shows which apps on your phone talk to which
 
 You need Android 10 or newer. There is no root access to set up and no account to create.
 
+## Download
+
+1. On your phone, open [Netcheck-0.5.apk](https://github.com/khangkhangg/Android-Netcheck/raw/builds/Netcheck-0.5.apk).
+2. Tap the downloaded file, then Install. If Android asks, allow your browser to install apps.
+
 ## What it does
 
 ### Internet traffic
@@ -117,7 +122,7 @@ Run the tests with `./gradlew testDebugUnitTest`.
 
 ### Add Tailscale
 
-The Tailscale library is not in this repo because of its size. The app builds and runs without it, but the Tailscale switch then shows an error. See [docs/TAILSCALE.md](docs/TAILSCALE.md) to build it.
+The Tailscale library is on the [builds branch](https://github.com/khangkhangg/Android-Netcheck/tree/builds) because of its size. Copy its `jniLibs` folder to `app/src/main/`, or build the library yourself with [docs/TAILSCALE.md](docs/TAILSCALE.md). Without it the app still works, but the Tailscale switch shows an error.
 
 ### Sign a release with your own key
 
