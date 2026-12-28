@@ -6,7 +6,7 @@ You need Android 10 or newer. There is no root access to set up and no account t
 
 ## Download
 
-1. On your phone, open [Netcheck-1.4.apk](https://github.com/khangkhangg/Android-Netcheck/raw/builds/Netcheck-1.4.apk).
+1. On your phone, open [Netcheck-1.5.apk](https://github.com/khangkhangg/Android-Netcheck/raw/builds/Netcheck-1.5.apk).
 2. Tap the downloaded file, then Install. If Android asks, allow your browser to install apps.
 
 ## What it does
