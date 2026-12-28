@@ -9,6 +9,8 @@ internal const val DOWNLOAD = "Suspicious download"
 internal const val SYSTEM_UID = 1000
 /** Answers for every app, given when Android did not name the app. */
 internal const val ANY_UID = -2
+/** All devices that use the phone as a hotspot, handled like one app. */
+internal const val HOTSPOT_UID = -3
 private const val UDP = 17
 
 /** Everything a decision needs. Replaced as a whole, never changed. Uid sets contain [uidKey] values. */
@@ -115,6 +117,7 @@ internal fun blockableServer(lists: Lists, hostOrIp: String): String? = lists.ba
 
 /** All system uids count as one app. Negative means that Android did not name the app. */
 internal fun uidKey(uid: Int) = when {
+    uid == HOTSPOT_UID -> uid
     uid < 0 -> -1
     uid % 100_000 < 10_000 -> SYSTEM_UID
     else -> uid

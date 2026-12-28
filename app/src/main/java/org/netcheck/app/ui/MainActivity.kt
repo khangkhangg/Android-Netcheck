@@ -74,6 +74,7 @@ import org.netcheck.app.ui.screens.BlockingScreen
 import org.netcheck.app.ui.screens.CallRulesScreen
 import org.netcheck.app.ui.screens.CallsScreen
 import org.netcheck.app.ui.screens.ConnectionScreen
+import org.netcheck.app.ui.screens.HotspotScreen
 import org.netcheck.app.ui.screens.ListsScreen
 import org.netcheck.app.ui.screens.MainTabs
 import org.netcheck.app.ui.screens.RiskyScreen
@@ -186,6 +187,7 @@ private fun Screens(nav: NavHostController, onMenu: () -> Unit, onTab: (Int) -> 
         composable(Route.LISTS) { ListsScreen(nav, onMenu) }
         composable(Route.VPN) { VpnScreen(nav) }
         composable(Route.TAILSCALE) { TailscaleScreen(nav) }
+        composable(Route.HOTSPOT) { HotspotScreen(nav) }
     }
 }
 

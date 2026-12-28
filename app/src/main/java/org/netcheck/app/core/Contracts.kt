@@ -162,6 +162,8 @@ data class Prefs(
     val tailnet: String = "",
     /** The chosen setup of the user's own VPN, or empty. Never on together with [tailscale]. */
     val vpn: String = "",
+    /** Runs the proxy for devices on the phone's hotspot. */
+    val hotspot: Boolean = false,
     /** True from the start of the VPN until the user stops it, so an update can start it again. */
     val watching: Boolean = false,
     val watchNewApps: Boolean = true,

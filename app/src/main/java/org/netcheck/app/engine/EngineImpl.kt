@@ -11,6 +11,7 @@ import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.netcheck.app.core.Engine
+import org.netcheck.app.hotspot.Hotspot
 
 class EngineImpl : Engine {
     override val running: StateFlow<Boolean> get() = Companion.running
@@ -35,6 +36,7 @@ class EngineImpl : Engine {
 
     override fun rulesChanged() {
         ServiceSinkhole.instance?.recheck()
+        Hotspot.recheck()
     }
 
     override fun startPcap(context: Context) {

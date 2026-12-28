@@ -33,6 +33,14 @@ Netcheck can send your apps through your own WireGuard VPN and check their traff
 
 While the VPN is on, the Status screen shows the location and provider that websites see. The page of the VPN compares it with your location without the VPN, so you can tell if it works.
 
+### Hotspot
+
+Android sends hotspot traffic around every VPN app. Turn on the proxy in Settings, Hotspot, then enter its server and port in the Wi-Fi settings of each device. Netcheck then blocks ads and dangerous servers for these devices, counts their data and sends it through your WireGuard VPN, if that VPN carries all internet traffic.
+
+- Apps that ignore the proxy settings go around it, with your normal location. Games, calls and other UDP traffic do too.
+- Only devices on the hotspot can use the proxy. They cannot reach this phone or private networks through it.
+- Netcheck lists the servers that they contact, so tell the people who use your hotspot.
+
 ### Tailscale
 
 Netcheck can connect to your Tailscale network, so you can reach your own devices while it checks traffic. This is off until you turn it on in Settings, VPN. Ping, exit nodes, subnet routes and Taildrop are not supported. Netcheck is not made or supported by Tailscale Inc.
@@ -67,7 +75,7 @@ Netcheck prepares a report, and you send it yourself.
 ## What it cannot do
 
 - Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. WireGuard and Tailscale are built in for this reason.
-- It cannot check, count or block the traffic of devices that use the phone as a hotspot, and they do not use its VPN. Android sends hotspot traffic around every VPN app.
+- It cannot check or protect hotspot traffic that does not use its proxy.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
 - It cannot recognize a malicious file in an encrypted download, and it cannot stop an installation that another app starts. Downloads that an app hands to Android's download manager show up as Download Manager, without the name of the app.
 - It does not show traffic inside your home network, such as to a printer.

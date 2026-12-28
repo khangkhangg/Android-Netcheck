@@ -55,6 +55,7 @@ class SettingsImpl(context: Context) : Settings {
             tailscale = f.getBoolean("tailscale", d.tailscale),
             tailnet = f.getString("tailnet", null) ?: d.tailnet,
             vpn = f.getString("vpn", null) ?: d.vpn,
+            hotspot = f.getBoolean("hotspot", d.hotspot),
         )
     }
 
@@ -87,5 +88,6 @@ class SettingsImpl(context: Context) : Settings {
         putBoolean("tailscale", p.tailscale)
         putString("tailnet", p.tailnet)
         putString("vpn", p.vpn)
+        putBoolean("hotspot", p.hotspot)
     }
 }

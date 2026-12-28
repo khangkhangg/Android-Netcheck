@@ -5,7 +5,7 @@ import org.netcheck.app.core.Conn
 
 /** Null when Android named the app. */
 internal fun whyUnknown(conn: Conn): String? = when {
-    conn.uid >= 0 -> null
+    conn.uid != -1 -> null
     transportName(conn) == "ICMP" -> "Android did not say which app. It never names the app behind a ping."
     transportName(conn) == "UDP" ->
         "Android did not say which app. This happens when an app sends a message and closes the connection at once."
@@ -14,7 +14,7 @@ internal fun whyUnknown(conn: Conn): String? = when {
 
 /** A guess for the reader. It must never reach the blocking rules. */
 internal fun likelyApp(conn: Conn, clues: Clues): String? = when {
-    conn.uid >= 0 -> null
+    conn.uid != -1 -> null
     clues.samePort.size == 1 ->
         "${clues.samePort.first()}, because it used the same port on this phone at about the same time"
     conn.askedBy != null -> "${conn.askedBy}, because this server's name was looked up for it shortly before"

@@ -216,7 +216,7 @@ private fun Actions(app: AppInfo) {
             },
         )
         // Android cannot uninstall system apps, so their button opens the settings page.
-        NetButton(
+        if (app.uid >= 0) NetButton(
             if (app.system) "Turn off in settings" else "Uninstall app", Modifier.fillMaxWidth(), Btn.DANGER_OUTLINE,
             if (app.system) null else Icons.Trash,
         ) { activity?.let { Graph.scanner.uninstall(it, app.pkg) } }

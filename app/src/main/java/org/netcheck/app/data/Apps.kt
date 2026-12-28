@@ -14,6 +14,7 @@ import org.netcheck.app.core.scoreOf
 
 internal const val SYSTEM_PKG = "android"
 internal const val UNKNOWN_PKG = "unknown"
+internal const val HOTSPOT_PKG = "hotspot"
 private const val DOWNLOADS_PKG = "com.android.providers.downloads"
 
 internal data class Installed(
@@ -48,7 +49,7 @@ private fun PackageInfo.toInstalled(pm: PackageManager): Installed? {
     return Installed(packageName, app.uid, name, (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
 }
 
-internal fun uidOf(context: Context, pkg: String): Int? = if (pkg == UNKNOWN_PKG) -1 else try {
+internal fun uidOf(context: Context, pkg: String): Int? = if (pkg == UNKNOWN_PKG) -1 else if (pkg == HOTSPOT_PKG) HOTSPOT_UID else try {
     uidKey(context.packageManager.getPackageUid(pkg, 0))
 } catch (_: PackageManager.NameNotFoundException) {
     null
@@ -80,7 +81,7 @@ internal fun buildApps(
         val scanned = scan[app.pkg].orEmpty()
         val trackers = mergeTrackers(own, scanned)
         // Nothing is left to act on after an uninstall, so the app keeps its history but no warning.
-        val reasons = if (installed || app.uid < 0) {
+        val reasons = if (installed || app.uid == -1) {
             scanned.filter { it.kind != Kind.TRACKER } + trafficReasons(own, trackers, isNotFree, countryName, size)
         } else {
             emptyList()

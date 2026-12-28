@@ -7,6 +7,7 @@ import org.netcheck.app.data.PolicyImpl
 import org.netcheck.app.data.SettingsImpl
 import org.netcheck.app.data.StoreImpl
 import org.netcheck.app.engine.EngineImpl
+import org.netcheck.app.hotspot.Hotspot
 import org.netcheck.app.lists.ListsImpl
 import org.netcheck.app.scan.ScannerImpl
 
@@ -23,5 +24,6 @@ class App : Application() {
         Graph.lists.start(this)
         Graph.scanner.start(this)
         Graph.calls.start(this)
+        Hotspot.start(this)
     }
 }

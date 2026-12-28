@@ -391,7 +391,7 @@ class StoreImpl(private val context: Context) : Store {
                 c.pkg, c.id, Graph.settings.state.value.notifyHighRisk, c.key.daddr,
             )
         }
-        if (c.encrypted == false && c.notFree && !c.warnedUnencrypted) {
+        if (c.encrypted == false && c.uid != HOTSPOT_UID && c.notFree && !c.warnedUnencrypted) {
             c.warnedUnencrypted = true
             alert(
                 Severity.HIGH, RiskReason.Kind.UNENCRYPTED, "${c.app} sent unencrypted data",
@@ -401,7 +401,8 @@ class StoreImpl(private val context: Context) : Store {
     }
 
     private fun alertFirstContact(c: Live) {
-        if (c.country == UNKNOWN_COUNTRY || !seen.add("${c.pkg} ${c.country}")) return
+        // The sites that guests visit are not a risk of this phone.
+        if (c.uid == HOTSPOT_UID || c.country == UNKNOWN_COUNTRY || !seen.add("${c.pkg} ${c.country}")) return
         if (db.exists("SELECT 1 FROM conn WHERE pkg=? AND country=? AND status<>'BLOCKED' AND id<? LIMIT 1", c.pkg, c.country, c.id)) return
         val name = Graph.lists.countryName(c.country)
         if (c.notFree) {
@@ -582,6 +583,7 @@ class StoreImpl(private val context: Context) : Store {
 
     private fun appFor(uid: Int): Installed = when (val key = uidKey(uid)) {
         -1 -> Installed(UNKNOWN_PKG, -1, "Unknown app", false)
+        HOTSPOT_UID -> Installed(HOTSPOT_PKG, HOTSPOT_UID, "Hotspot devices", false)
         SYSTEM_UID -> Installed(SYSTEM_PKG, SYSTEM_UID, "Android system", true)
         else -> index.value?.byUid?.get(key)
             ?: context.packageManager.getPackagesForUid(key)?.minOrNull()?.let { loadApp(context, it) }

@@ -96,10 +96,10 @@ private fun Details(conn: Conn) {
         networkNote(conn.owner, conn.host, operators)?.let { add("About this network" to it) }
         add("Server address" to conn.daddr)
         val names = (listOfNotNull(conn.host) + clues.names).distinct()
-        if (names.size > 1 || conn.uid < 0) {
+        if (names.size > 1 || conn.uid == -1) {
             add("Names seen for this address" to names.joinToString("\n").ifEmpty { "None" })
         }
-        if (conn.uid < 0 && clues.apps.isNotEmpty()) add("Apps seen at this address" to clues.apps.joinToString("\n"))
+        if (conn.uid == -1 && clues.apps.isNotEmpty()) add("Apps seen at this address" to clues.apps.joinToString("\n"))
         reverseName?.let { add("Name from DNS server" to it) }
         add("Port and protocol" to when {
             transport == "ICMP" -> transport

@@ -29,7 +29,7 @@ fun lookUpPlace(vpn: Link?): Place {
         plain.soTimeout = TIMEOUT
         val target = if (vpn == null) InetSocketAddress(address, 443) else InetSocketAddress("127.0.0.1", vpn.port)
         plain.connect(target, TIMEOUT)
-        if (vpn != null) openThrough(plain, vpn, address)
+        if (vpn != null) openThrough(plain, vpn, address, 443)
         val secure = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, HOST, 443, true) as SSLSocket
         // A plain SSLSocket does not compare the name in the certificate.
         secure.sslParameters = secure.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
@@ -59,7 +59,7 @@ internal fun parsePlace(answer: String): Place {
 }
 
 /** SOCKS5 with a password, RFC 1928 and 1929. Java only supports one password for the whole app. */
-private fun openThrough(socket: Socket, vpn: Link, address: InetAddress) {
+internal fun openThrough(socket: Socket, vpn: Link, address: InetAddress, port: Int) {
     val out = socket.getOutputStream()
     val input = DataInputStream(socket.getInputStream())
     fun expect(vararg start: Int) = start.forEach { if (input.readUnsignedByte() != it) throw IOException("The VPN refused the connection") }
@@ -69,7 +69,7 @@ private fun openThrough(socket: Socket, vpn: Link, address: InetAddress) {
     val secret = vpn.secret.toByteArray()
     out.write(byteArrayOf(1, user.size.toByte()) + user + secret.size.toByte() + secret)
     expect(1, 0)
-    out.write(byteArrayOf(5, 1, 0, 1) + address.address + byteArrayOf(1, (443 - 256).toByte()))
+    out.write(byteArrayOf(5, 1, 0, if (address is Inet4Address) 1 else 4) + address.address + byteArrayOf((port shr 8).toByte(), port.toByte()))
     expect(5, 0, 0)
     val rest = when (input.readUnsignedByte()) {
         1 -> 4

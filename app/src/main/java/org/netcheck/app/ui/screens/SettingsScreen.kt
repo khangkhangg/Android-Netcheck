@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.netcheck.app.core.Graph
 import org.netcheck.app.core.Theme
+import org.netcheck.app.hotspot.Hotspot
 import org.netcheck.app.ui.AppIcon
 import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Icons
@@ -69,6 +70,9 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val sources by Graph.lists.sources.collectAsStateWithLifecycle()
     val locked by Graph.engine.locked.collectAsStateWithLifecycle()
+    val running by Graph.engine.running.collectAsStateWithLifecycle()
+    val hotspot by Hotspot.address.collectAsStateWithLifecycle()
+    val portTaken by Hotspot.portTaken.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
         Graph.engine.checkLock()
         onPauseOrDispose {}
@@ -128,6 +132,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
                 Section("Network")
                 MoreLine("VPN lock", if (locked) "On" else "Off, blocked apps can connect while Netcheck is stopped") { ask = Ask.LOCK }
                 MoreLine("VPN", prefs.vpn.ifEmpty { if (prefs.tailscale) "Tailscale" else "Off" }) { nav.navigate(Route.VPN) }
+                MoreLine("Hotspot", hotspotState(prefs.hotspot, running, portTaken, hotspot)) { nav.navigate(Route.HOTSPOT) }
             }
             item {
                 Section("Save or share")
