@@ -56,6 +56,8 @@ Netcheck can connect to your Tailscale network, so you can reach your own device
 - Watches new apps for 1, 2 or 6 months. Netcheck learns what is normal in the first week online. Then it checks new servers, large uploads and new access, and tells you.
 - Checks an APK before you install it. Open the file with Netcheck, or use Spyware scan, Check an app file. You see list matches and what the app could ask for, then install it with or without internet.
 
+- Shows the version of Android System WebView, which apps use to show web pages. The Status screen offers the update when it is an old version or had no update for 90 days.
+
 ### Calls
 
 - Shows the country of a caller, and the region when the number reveals it.

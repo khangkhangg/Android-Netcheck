@@ -101,6 +101,7 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
             onClick = { explainLock = true }, left = { Icon(Icons.Locked, null, tint = Net.c.watch) },
             right = { Icon(Icons.Chevron, null, tint = Net.c.mute) },
         )
+        WebViewLine(onlyOld = true)
         debug?.let {
             Line(
                 "Recording ${it.name}", sub = Debug.others(locked),

@@ -146,6 +146,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
                     else if (!on) Graph.settings.update { it.copy(appLock = false) }
                     else Toast.makeText(context, "Set a screen lock in Android's settings first.", Toast.LENGTH_LONG).show()
                 }
+                WebViewLine()
             }
             item {
                 Section("Backup")
