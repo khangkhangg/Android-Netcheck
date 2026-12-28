@@ -4,10 +4,15 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import org.netcheck.app.core.AdBlocking
 import org.netcheck.app.core.Prefs
 import org.netcheck.app.core.Settings
 import org.netcheck.app.core.Theme
+
+/** Not part of a backup, because they describe this phone or its Tailscale sign-in. */
+private val OF_THIS_PHONE = setOf("watching", "watchSummary", "onboarded", "tailscale", "tailnet", "appLock")
 
 class SettingsImpl(context: Context) : Settings {
     private val file = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -18,6 +23,41 @@ class SettingsImpl(context: Context) : Settings {
         val new = change(state.value)
         file.edit { write(new) }
         state.value = new
+    }
+
+    @Synchronized
+    internal fun backup(): JSONObject {
+        file.edit(commit = true) { write(state.value) }
+        val json = JSONObject()
+        file.all.filterKeys { it !in OF_THIS_PHONE }.forEach { (key, value) ->
+            json.put(key, if (value is Set<*>) JSONArray(value) else value)
+        }
+        return json
+    }
+
+    /** Takes only known settings of the right type. [hasVpn] tells whether that VPN setup exists. */
+    @Synchronized
+    internal fun restore(json: JSONObject, hasVpn: (String) -> Boolean) {
+        file.edit(commit = true) { write(state.value) }
+        file.edit(commit = true) {
+            // Missing while the user has no choice, so the loop would not find it.
+            putString("homeCountry", json.opt("homeCountry") as? String)
+            file.all.filterKeys { it !in OF_THIS_PHONE && it != "homeCountry" }.forEach { (key, old) ->
+                val new = json.opt(key)
+                when {
+                    old is Boolean && new is Boolean -> putBoolean(key, new)
+                    old is Int && new is Number -> putInt(key, new.toInt())
+                    old is String && new is String -> putString(key, new)
+                    old is Set<*> && new is JSONArray -> putStringSet(key, (0 until new.length()).map(new::getString).toSet())
+                }
+            }
+        }
+        val saved = read(file)
+        val vpn = saved.vpn.takeIf { it.isNotEmpty() && hasVpn(it) }.orEmpty()
+        state.value = saved.copy(
+            vpn = vpn, tailscale = saved.tailscale && vpn.isEmpty(), keepDays = saved.keepDays.coerceIn(1, 30),
+        )
+        file.edit { write(state.value) }
     }
 
     private fun read(f: SharedPreferences): Prefs {
@@ -56,6 +96,7 @@ class SettingsImpl(context: Context) : Settings {
             tailnet = f.getString("tailnet", null) ?: d.tailnet,
             vpn = f.getString("vpn", null) ?: d.vpn,
             hotspot = f.getBoolean("hotspot", d.hotspot),
+            appLock = f.getBoolean("appLock", d.appLock),
         )
     }
 
@@ -89,5 +130,6 @@ class SettingsImpl(context: Context) : Settings {
         putString("tailnet", p.tailnet)
         putString("vpn", p.vpn)
         putBoolean("hotspot", p.hotspot)
+        putBoolean("appLock", p.appLock)
     }
 }

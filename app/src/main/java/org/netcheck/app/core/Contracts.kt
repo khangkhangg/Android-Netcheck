@@ -164,6 +164,8 @@ data class Prefs(
     val vpn: String = "",
     /** Runs the proxy for devices on the phone's hotspot. */
     val hotspot: Boolean = false,
+    /** Asks for a fingerprint, face or PIN before the screens open. */
+    val appLock: Boolean = false,
     /** True from the start of the VPN until the user stops it, so an update can start it again. */
     val watching: Boolean = false,
     val watchNewApps: Boolean = true,

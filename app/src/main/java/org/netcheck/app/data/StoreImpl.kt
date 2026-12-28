@@ -803,11 +803,25 @@ class StoreImpl(private val context: Context) : Store {
         }
     }
 
+    internal fun backup() = writeRules(config.value)
+
+    internal suspend fun restore(saved: Config) = edit {
+        db.writableDatabase.transaction {
+            delete("rule", null, null)
+            delete("app", null, null)
+            saved.rules.forEach { putRule(it.kind, it.value, it.label, it.enabled) }
+            saved.apps.forEach { (pkg, choice) -> saveChoice(pkg, choice) }
+        }
+    }
+
     private fun choose(pkgs: List<String>, change: (AppChoice) -> AppChoice) = pkgs.forEach {
-        val new = change(config.value.apps[it] ?: AppChoice())
+        saveChoice(it, change(config.value.apps[it] ?: AppChoice()))
+    }
+
+    private fun saveChoice(pkg: String, new: AppChoice) {
         db.writableDatabase.replaceOrThrow(
             "app", null,
-            contentValuesOf("pkg" to it, "wifi" to new.wifi, "mobile" to new.mobile, "trackers" to new.blockTrackers, "kept" to new.kept,
+            contentValuesOf("pkg" to pkg, "wifi" to new.wifi, "mobile" to new.mobile, "trackers" to new.blockTrackers, "kept" to new.kept,
                 "ads_allowed" to new.allowAds),
         )
     }

@@ -54,12 +54,29 @@ object Vpn {
     /** Returns the name it got. Throws [BadSetup]. */
     fun add(context: Context, name: String, text: String): String {
         val config = WgConfig.parse(text)
-        val base = name.filter { it.isLetterOrDigit() || it in " -_." }.trim(' ', '.').take(40).ifEmpty { config.server.replace(':', '-') }
+        val base = safeName(name).ifEmpty { config.server.replace(':', '-') }
         val free = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }
             .first { !file(context, it).exists() }
         file(context, free).writeText(text)
         refresh(context)
         return free
+    }
+
+    private fun safeName(name: String) = name.filter { it.isLetterOrDigit() || it in " -_." }.trim(' ', '.').take(40)
+
+    /** Every setup by name, with its keys. */
+    fun backup(context: Context): Map<String, String> =
+        folder(context).listFiles().orEmpty().filter { it.name.endsWith(END) }.associate { it.name.removeSuffix(END) to it.readText() }
+
+    /** Checks all [setups] before it writes one. Throws [BadSetup]. */
+    fun restore(context: Context, setups: Map<String, String>) {
+        setups.forEach { (name, text) ->
+            WgConfig.parse(text)
+            // The free number of a second setup can make a name longer than usual.
+            if (name.isEmpty() || name.length > 60 || safeName(name) != name.take(40).trim(' ', '.') || '/' in name) throw BadSetup("Bad name")
+        }
+        setups.forEach { (name, text) -> file(context, name).writeText(text) }
+        refresh(context)
     }
 
     fun delete(context: Context, name: String) {

@@ -46,6 +46,7 @@ import org.netcheck.app.core.Graph
 import org.netcheck.app.core.Theme
 import org.netcheck.app.hotspot.Hotspot
 import org.netcheck.app.ui.AppIcon
+import org.netcheck.app.ui.AppLock
 import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Icons
 import org.netcheck.app.ui.Line
@@ -66,7 +67,8 @@ private val ThemeChoices = listOf(Theme.SYSTEM to "Same as the phone", Theme.DAR
 fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
     val context = LocalContext.current
     val links = LocalUriHandler.current
-    val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
+    val activity = LocalActivity.current as ComponentActivity
+    val scope = activity.lifecycleScope
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val sources by Graph.lists.sources.collectAsStateWithLifecycle()
     val locked by Graph.engine.locked.collectAsStateWithLifecycle()
@@ -133,6 +135,21 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
                 MoreLine("VPN lock", if (locked) "On" else "Off, blocked apps can connect while Netcheck is stopped") { ask = Ask.LOCK }
                 MoreLine("VPN", prefs.vpn.ifEmpty { if (prefs.tailscale) "Tailscale" else "Off" }) { nav.navigate(Route.VPN) }
                 MoreLine("Hotspot", hotspotState(prefs.hotspot, running, portTaken, hotspot)) { nav.navigate(Route.HOTSPOT) }
+            }
+            item {
+                Section("Security")
+                SwitchLine(
+                    "App lock", prefs.appLock,
+                    if (prefs.appLock) "Opens with your fingerprint, face or PIN" else "Off, Netcheck opens right away",
+                ) { on ->
+                    if (AppLock.available(context)) AppLock.change(activity, on)
+                    else if (!on) Graph.settings.update { it.copy(appLock = false) }
+                    else Toast.makeText(context, "Set a screen lock in Android's settings first.", Toast.LENGTH_LONG).show()
+                }
+            }
+            item {
+                Section("Backup")
+                BackupLines()
             }
             item {
                 Section("Save or share")

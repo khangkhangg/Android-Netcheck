@@ -65,6 +65,11 @@ Netcheck can connect to your Tailscale network, so you can reach your own device
 
 Android asks you to make Netcheck your caller ID and spam app before it can check calls.
 
+### Backup and app lock
+
+- Saves your settings, rules, blocked numbers and WireGuard setups to a file, and restores them on this or another phone. The file always has a password, because it contains VPN keys. History, alerts, watch profiles and the Tailscale sign-in are not in it.
+- Can ask for your fingerprint, face or phone PIN before it opens. This is off until you turn it on. Netcheck then locks when the screen turns off, or 1 minute after you leave it. Blocking continues while it is locked, and the buttons on alerts still work.
+
 ### Reports
 
 Netcheck prepares a report, and you send it yourself.

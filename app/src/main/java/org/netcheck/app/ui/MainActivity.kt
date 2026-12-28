@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -45,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +94,7 @@ import org.netcheck.app.ui.theme.NetcheckTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Graph.settings.state.value.appLock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent {
             val prefs by Graph.settings.state.collectAsStateWithLifecycle()
@@ -106,10 +109,32 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(style, style)
             }
             NetcheckTheme(prefs.theme) {
-                AskForNotifications()
-                Root()
+                val locked by AppLock.locked.collectAsStateWithLifecycle()
+                // Without a screen lock on the phone, Android could never unlock this.
+                val hide = prefs.appLock && locked && AppLock.available(this)
+                LaunchedEffect(prefs.appLock) {
+                    // Also hides the screens from the list of recent apps.
+                    if (prefs.appLock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                // Keeps the open page and the file that the user picks while the lock shows.
+                val holder = rememberSaveableStateHolder()
+                if (hide) LockScreen() else holder.SaveableStateProvider("root") {
+                    AskForNotifications()
+                    Root()
+                }
             }
         }
+    }
+
+    override fun onStart() {
+        AppLock.onStart()
+        super.onStart()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) AppLock.onStop(this)
     }
 }
 
