@@ -84,6 +84,7 @@ private class Server(val name: String, val country: String, val bytes: Long, val
 @Composable
 private fun Details(nav: NavController, app: AppInfo) {
     val context = LocalContext.current
+    val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val rules by Graph.store.rules.collectAsStateWithLifecycle(emptyList())
     val conns by remember(app.pkg) { Graph.store.connections("", ConnFilter.ALL, app.pkg, CONNECTION_LIMIT) }
@@ -104,6 +105,12 @@ private fun Details(nav: NavController, app: AppInfo) {
         if (app.reasons.isNotEmpty()) {
             item { Section("Why it is flagged") }
             items(app.reasons) { Reason(it) }
+        }
+        item {
+            Section("Data used, last ${counted(prefs.keepDays, "day", "days")}")
+            DataLine("Total", app.sent + app.received)
+            DataLine("Sent", app.sent)
+            DataLine("Received", app.received)
         }
         item {
             Section("Internet access")
@@ -169,6 +176,12 @@ private fun Details(nav: NavController, app: AppInfo) {
         }
     }
 }
+
+@Composable
+private fun DataLine(title: String, size: Long) = Line(
+    title,
+    right = { Text(bytes(LocalContext.current, size), color = Net.c.text, style = Net.body) },
+)
 
 @Composable
 private fun Header(app: AppInfo) {

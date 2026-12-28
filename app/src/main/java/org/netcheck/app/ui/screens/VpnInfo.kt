@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -19,14 +20,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.netcheck.app.core.Graph
 import org.netcheck.app.tailscale.Link
@@ -113,6 +118,45 @@ internal fun verdict(wholeInternet: Boolean, vpn: Place?, direct: Place?): Pair<
     vpn == null -> "The server answers, but the internet does not work through it" to false
     vpn.ip == direct?.ip -> "Your address is the same with and without the VPN" to false
     else -> "The VPN works. Websites see you in ${vpn.city ?: Graph.lists.countryName(vpn.country)}" to true
+}
+
+/** The last answer, so that returning to the Status screen does not ask again. */
+private var lastPlace: Pair<Link, Place>? = null
+
+/** The location and provider that websites see through [link], for the right side of a row. */
+@Composable
+internal fun VpnPlace(name: String, link: Link) {
+    val context = LocalContext.current
+    var place by remember(link) { mutableStateOf(lastPlace?.takeIf { it.first == link }?.second) }
+    var note by remember(link) { mutableStateOf("Checking location") }
+    LaunchedEffect(link) {
+        if (place != null) return@LaunchedEffect
+        val setup = withContext(Dispatchers.IO) { Vpn.load(context, name) }
+        if (setup?.wholeInternet != true) {
+            note = "Only its own network"
+            return@LaunchedEffect
+        }
+        // The first requests can fail while the connection is new.
+        repeat(3) {
+            place = withContext(Dispatchers.IO) { place(link) }
+            place?.let { found ->
+                lastPlace = link to found
+                return@LaunchedEffect
+            }
+            delay(5_000)
+        }
+        note = "Location not found"
+    }
+    Column(Modifier.widthIn(max = 180.dp), horizontalAlignment = Alignment.End) {
+        val found = place ?: return@Column Text(note, color = Net.c.mute, style = Net.small, textAlign = TextAlign.End)
+        Text(
+            listOfNotNull(found.city, Graph.lists.countryName(found.country)).distinct().joinToString(),
+            color = Net.c.text, style = Net.small, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        found.provider?.let {
+            Text(it, color = Net.c.mute, style = Net.small, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 @Composable

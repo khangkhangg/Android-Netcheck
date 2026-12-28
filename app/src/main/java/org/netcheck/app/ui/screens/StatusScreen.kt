@@ -64,6 +64,7 @@ import org.netcheck.app.ui.Route
 import org.netcheck.app.ui.Section
 import org.netcheck.app.ui.theme.Net
 import org.netcheck.app.vpn.Vpn
+import org.netcheck.app.vpn.VpnState
 
 @Composable
 fun StatusScreen(nav: NavController, onStart: () -> Unit) {
@@ -74,6 +75,7 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
     val running by Graph.engine.running.collectAsStateWithLifecycle()
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val vpn by Vpn.state.collectAsStateWithLifecycle()
+    val vpnLink by Vpn.link.collectAsStateWithLifecycle()
     val debug by Debug.session.collectAsStateWithLifecycle()
     val locked by Graph.engine.locked.collectAsStateWithLifecycle()
     var explainLock by rememberSaveable { mutableStateOf(false) }
@@ -108,6 +110,7 @@ fun StatusScreen(nav: NavController, onStart: () -> Unit) {
 
         if (prefs.vpn.isNotEmpty() && running) Line(
             "VPN ${prefs.vpn}", sub = vpnState(true, true, vpn), onClick = { nav.navigate(Route.VPN) },
+            right = vpnLink?.takeIf { vpn == VpnState.CONNECTED }?.let { { VpnPlace(prefs.vpn, it) } },
         )
 
         val attention = remember(apps) {

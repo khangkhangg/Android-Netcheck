@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +49,8 @@ fun AppsScreen(nav: NavController) {
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(AppSort.RISK) }
     val apps by Graph.store.apps.collectAsStateWithLifecycle(null)
+    val prefs by Graph.settings.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val list = remember(apps, query, sort) {
         apps?.filter { it.name.contains(query.trim(), true) || it.pkg.contains(query.trim(), true) }?.sortedWith(sort.order)
     }
@@ -61,13 +64,14 @@ fun AppsScreen(nav: NavController) {
             else Empty("No matches", "No app matches this search.")
         }
         Text(
-            "Tap Wi-Fi or mobile data to turn it off for one app.",
+            "Data use of the last ${counted(prefs.keepDays, "day", "days")}. Tap Wi-Fi or mobile data to turn it off for one app.",
             Modifier.padding(16.dp, 4.dp), Net.c.mute, style = Net.small,
         )
         LazyColumn(Modifier.weight(1f)) {
             items(list, key = { it.pkg }) { app ->
                 val sub = if (app.connections == 0) "No connections"
-                else app.countries.joinToString { countryLabel(it) }.ifEmpty { "Unknown" }
+                else "${bytes(context, app.sent + app.received)} used. " +
+                    app.countries.joinToString { countryLabel(it) }.ifEmpty { "Unknown" }
                 AppNetworkLine(app, sub, nav)
             }
         }

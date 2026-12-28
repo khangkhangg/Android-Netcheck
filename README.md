@@ -14,6 +14,7 @@ You need Android 10 or newer. There is no root access to set up and no account t
 ### Internet traffic
 
 - Lists the connections of each app, with the server, country, network owner, data size and whether the connection was encrypted.
+- Shows how much data each app sent and received while Netcheck was watching.
 - Blocks one app, or only its Wi-Fi or mobile data. While an app is blocked, pings and messages without an app name are blocked too, because Android does not tell who sent them.
 - Records one app for up to 5 minutes into a file in Download, so you can see what it sends.
 - Blocks a country or a server for every app.
@@ -30,7 +31,7 @@ Blocking works only while Netcheck is watching. It starts again by itself after 
 
 Netcheck can send your apps through your own WireGuard VPN and check their traffic at the same time. Add a setup in Settings, VPN from a file, a QR code or copied text. This works with the WireGuard server of a GL.iNet router, also with obfuscation, and with VPN services that offer a WireGuard file. OpenVPN is not supported. See [docs/VPN.md](docs/VPN.md).
 
-While the VPN is on, its page shows where websites see you with and without it, so you can tell if it works.
+While the VPN is on, the Status screen shows the location and provider that websites see. The page of the VPN compares it with your location without the VPN, so you can tell if it works.
 
 ### Tailscale
 
@@ -66,6 +67,7 @@ Netcheck prepares a report, and you send it yourself.
 ## What it cannot do
 
 - Android allows 1 VPN at a time. Netcheck uses that place to check traffic on the phone, so it cannot run together with another VPN app. WireGuard and Tailscale are built in for this reason.
+- It cannot check, count or block the traffic of devices that use the phone as a hotspot, and they do not use its VPN. Android sends hotspot traffic around every VPN app.
 - It cannot read encrypted content. It shows where the data goes, not what is inside.
 - It cannot recognize a malicious file in an encrypted download, and it cannot stop an installation that another app starts. Downloads that an app hands to Android's download manager show up as Download Manager, without the name of the app.
 - It does not show traffic inside your home network, such as to a printer.
@@ -84,7 +86,7 @@ These are the times when Netcheck itself uses the internet or passes data on:
 - **DNS lookups.** DNS turns a name such as example.com into an address. Your apps' lookups go to the DNS servers of your network, as they would without Netcheck. If the network gives none that Netcheck can use, they go to Quad9, a public DNS service at `9.9.9.9`.
 - **Tailscale.** While it is on, Tailscale's servers get your account, the device name, system version, public keys and network addresses. While it is off, nothing contacts Tailscale.
 - **Your own VPN.** While it is on, the VPN server gets the traffic of your apps.
-- **The location check.** When you open the page of a VPN that is connected, Netcheck asks get.geojs.io where you are, through the VPN and without it. That site sees both IP addresses.
+- **The location check.** While your VPN is connected, the Status screen asks get.geojs.io through the VPN where you are. The page of the VPN also asks without the VPN, so that site then sees both IP addresses.
 - **The VirusTotal link.** When you tap it, your browser sends the fingerprint of the app file to VirusTotal.
 - **The "Ask DNS server" button.** When you tap it on a connection, the address of that server goes to your DNS server to find its name.
 - **Reports, links and shared files.** Reports leave the phone only when you send them. The GitHub report is different in one way: GitHub gets the app's name, package name and file fingerprint as soon as you open the page.
