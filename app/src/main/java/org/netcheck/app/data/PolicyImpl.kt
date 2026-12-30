@@ -68,7 +68,7 @@ class PolicyImpl(private val context: Context) : Policy {
         val decision = rules.decide(uid, daddr, dport, host, onWifi, Graph.lists, protocol)
         val real = host?.let(realNames::get)
         if (!decision.allow || real == null) return decision
-        return rules.decideName(uid, listOf(host) + real, Graph.lists)
+        return rules.decideName(uid, listOf(host) + real, Graph.lists, lookup = false)
     }
 
     override fun isAppBlocked(uid: Int) = rules.isAppBlocked(uid, onWifi)

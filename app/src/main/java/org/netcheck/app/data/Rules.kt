@@ -99,21 +99,25 @@ internal data class Rules(
     fun dnsAnswer(key: Int, name: String): Boolean? = answer(key, name, null)
         ?: true.takeIf { (key < 0 || key == SYSTEM_UID) && answers.keys.any { answer(it, name, null) == true } }
 
-    /** The asked name comes first in [names], then the names it points to. */
-    fun decideName(uid: Int, names: List<String>, lists: Lists): Decision {
+    /**
+     * The asked name comes first in [names], then the names it points to. Android does [lookup]s for
+     * other apps too, so then the choices for any app count.
+     */
+    fun decideName(uid: Int, names: List<String>, lists: Lists, lookup: Boolean = true): Decision {
         if (!blockingOn) return ALLOW
         val key = uidKey(uid)
         for (name in names) {
             matchServer(name, servers)?.let { return block("Server is blocked: $it") }
-            dnsAnswer(key, name)?.let {
+            (if (lookup) dnsAnswer(key, name) else answer(key, name, null))?.let {
                 return if (it) ALLOW else block("Not allowed for this app: $name")
             }
         }
+        val blockAds = if (lookup) blocksAdNames(key) else blockTrackers != (key in trackerExceptionUids)
         // Essential servers can point to a shared host that a list contains.
         for (name in if (names.first() in NEVER_FLAG) names.take(1) else names) {
             val behind = if (name == names.first()) "" else ", hidden behind this name: $name"
             if (blockMalware) blockableServer(lists, name)?.let { return block("$BAD_SERVER: $it$behind") }
-            if (blocksAdNames(key)) lists.tracker(name)?.let { return block("$AD: $it$behind") }
+            if (blockAds) lists.tracker(name)?.let { return block("$AD: $it$behind") }
         }
         return ALLOW
     }

@@ -97,6 +97,10 @@ class DataTest {
         assertEquals("Known bad server: List, hidden behind this name: ads.example.com", reason(rules.copy(blockMalware = true), *names))
         assertNull(reason(rules.copy(blockingOn = false), *names))
         assertNull(reason(rules.copy(answers = mapOf(10005 to mapOf("shop.example.org" to true))), *names))
+        val exempt = rules.copy(trackerExceptionUids = setOf(10007), answers = mapOf(10007 to mapOf("shop.example.org" to true)))
+        fun system(lookup: Boolean) = exempt.decideName(1000, names.toList(), FakeLists, lookup).allow
+        assertTrue("the lookup may be for the app with the exception", system(lookup = true))
+        assertFalse("the connection is from Android itself", system(lookup = false))
         assertNull("essential", reason(rules, "www.google.com", "ads.example.com"))
     }
 
