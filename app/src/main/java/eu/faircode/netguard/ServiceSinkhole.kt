@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.netcheck.app.core.ConnKey
 import org.netcheck.app.core.Graph
+import org.netcheck.app.data.chooseName
 import org.netcheck.app.engine.Debug
 import org.netcheck.app.engine.EngineImpl
 import org.netcheck.app.engine.hasProgram
@@ -83,8 +84,8 @@ class ServiceSinkhole : VpnService() {
     /** The only app in the VPN, which then owns all traffic that Android does not name. */
     @Volatile private var onlyUid = Process.INVALID_UID
 
-    /** Address to name, stored once per app ("uid address") and once for all apps ("address"). */
-    private val names = LruCache<String, String>(16384)
+    /** Address to the latest lookups with that answer, see [chooseName]. */
+    private val names = LruCache<String, List<Pair<Int, String>>>(8192)
     /** Address to the uids that looked it up, with the time. Only explains a connection, never blocks one. */
     private val askers = LruCache<String, Map<Int, Long>>(4096)
     private val serverNames = LruCache<ConnKey, String>(2048)
@@ -380,12 +381,15 @@ class ServiceSinkhole : VpnService() {
     private fun logPacket(packet: Packet) = Unit
 
     private fun dnsResolved(record: ResourceRecord) {
-        val name = record.QName.lowercase()
-        names.put("${record.uid} ${record.Resource}", name)
-        names.put(record.Resource, name)
+        saveName(record.uid, record.Resource, record.QName.lowercase())
         if (record.uid >= Process.FIRST_APPLICATION_UID) {
             askers.put(record.Resource, recentAskers(record.Resource) + (record.uid to SystemClock.elapsedRealtime()))
         }
+    }
+
+    private fun saveName(uid: Int, address: String, name: String) {
+        val new = uid to name
+        names.put(address, (listOf(new) + names.get(address).orEmpty().filter { it != new }).take(16))
     }
 
     private fun recentAskers(address: String): Map<Int, Long> {
@@ -394,7 +398,7 @@ class ServiceSinkhole : VpnService() {
     }
 
     private fun isDomainBlocked(name: String, uid: Int): Boolean =
-        Graph.policy.isDomainBlocked(name.lowercase(), if (uid == Process.INVALID_UID) onlyUid else uid)
+        Graph.policy.isDomainBlocked(name.lowercase().split(' '), if (uid == Process.INVALID_UID) onlyUid else uid)
 
     private fun getUidQ(version: Int, protocol: Int, saddr: String, sport: Int, daddr: String, dport: Int): Int {
         if (protocol != TCP && protocol != UDP) return onlyUid
@@ -443,8 +447,11 @@ class ServiceSinkhole : VpnService() {
         val key = ConnKey(packet.protocol, packet.sport, packet.daddr, packet.dport)
         val recheck = packet.data == "recheck"
         if (!recheck) serverNames.remove(key)
-        val host = serverNames.get(key) ?: names.get("${packet.uid} ${packet.daddr}") ?: names.get(packet.daddr)
-        val decision = Graph.policy.decide(packet.uid, packet.daddr, packet.dport, packet.protocol, host)
+        fun decide(name: String?) =
+            Graph.policy.decide(packet.uid, packet.daddr, packet.dport, packet.protocol, name)
+        val host = serverNames.get(key)
+            ?: chooseName(names.get(packet.daddr).orEmpty(), packet.uid, packet.protocol == UDP) { decide(it).allow }
+        val decision = decide(host)
 
         val transport = packet.protocol == TCP || packet.protocol == UDP
         if (recheck) {
@@ -467,9 +474,10 @@ class ServiceSinkhole : VpnService() {
         val key = ConnKey(TCP, sport, daddr, dport)
         val host = name.lowercase()
         serverNames.put(key, host)
-        names.put("$uid $daddr", host)
         Graph.store.resolved(key, host)
         val decision = Graph.policy.decide(uid, daddr, dport, TCP, host)
+        // A blocked name must not also stop the good servers at this address.
+        if (decision.allow) saveName(uid, daddr, host)
         if (!decision.allow) Graph.store.opened(key, uid, System.currentTimeMillis(), host, decision)
         return decision.allow
     }
@@ -492,7 +500,9 @@ class ServiceSinkhole : VpnService() {
             }
             head != null && !program -> 1
             else -> {
-                val host = serverNames.get(key) ?: names.get("$uid $daddr") ?: names.get(daddr)
+                val host = serverNames.get(key) ?: chooseName(names.get(daddr).orEmpty(), uid, false) {
+                    Graph.policy.decideDownload(uid, daddr, it, program).allow
+                }
                 val decision = Graph.policy.decideDownload(uid, daddr, host, program)
                 if (!decision.allow) Graph.store.opened(key, uid, System.currentTimeMillis(), host, decision)
                 if (decision.allow) 1 else 0

@@ -13,6 +13,8 @@ object Route {
     const val CALL_RULES = "callrules"
     const val BLOCKING = "blocking"
     const val ADS = "ads"
+    const val BLOCKED = "blocked"
+    const val ENGINE = "engine"
     const val SETTINGS = "settings"
     const val LISTS = "lists"
     const val VPN = "vpn"

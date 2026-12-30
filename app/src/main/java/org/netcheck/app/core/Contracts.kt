@@ -24,8 +24,8 @@ interface Policy {
     fun decide(uid: Int, daddr: String, dport: Int, protocol: Int, host: String?): Decision
     /** Packet thread. True when the user cut this app off from the current network. */
     fun isAppBlocked(uid: Int): Boolean
-    /** Packet thread, for DNS questions. */
-    fun isDomainBlocked(name: String, uid: Int): Boolean
+    /** Packet thread, for DNS answers. [names] has the asked name, then the names it points to. */
+    fun isDomainBlocked(names: List<String>, uid: Int): Boolean
     /** Packet thread. [program] is an app or program file without encryption, otherwise the data is just large. */
     fun decideDownload(uid: Int, daddr: String, host: String?, program: Boolean): Decision
 }
@@ -66,6 +66,11 @@ interface Store {
     val alerts: Flow<List<Alert>>
     val rules: Flow<List<Rule>>
     val watched: Flow<List<Watched>>
+    /** Newest first, one entry per app and server. */
+    val blocked: Flow<List<BlockedServer>>
+    val guesses: Flow<List<Guess>>
+    /** Servers that are allowed for an hour, from [answerKey]. */
+    val allowedOnce: StateFlow<Set<String>>
     fun connections(query: String, filter: ConnFilter, pkg: String? = null, limit: Int = 500): Flow<List<Conn>>
     fun connection(id: Long): Flow<Conn?>
     suspend fun clues(conn: Conn): Clues
@@ -83,6 +88,11 @@ interface Store {
     suspend fun expectInstall(pkg: String, internet: Boolean)
     suspend fun setCountryAllowed(code: String, allowed: Boolean)
     suspend fun addRule(kind: RuleKind, value: String, label: String)
+    /** Allows or blocks [server] for one app, or for every app without [pkg]. Null forgets the answer. */
+    suspend fun setAnswer(pkg: String?, server: String, allow: Boolean?)
+    suspend fun allowOnce(pkg: String?, server: String)
+    /** A trusted app shows its ads, and only list matches count against it. */
+    suspend fun setTrusted(pkg: String, trusted: Boolean)
     /** Adds all of these E.164 numbers or none. */
     suspend fun blockNumbers(numbers: Collection<String>)
     suspend fun setRuleEnabled(id: Long, enabled: Boolean)
@@ -114,6 +124,8 @@ interface Lists {
     fun tracker(host: String): String?
     fun badServer(hostOrIp: String): String?
     fun isNotFree(country: String): Boolean
+    /** Names of the lists that contain this server. */
+    fun listsWith(host: String): List<String>
     /** True for addresses that may be shared with harmless sites, so they are only worth a question. */
     fun riskyAddress(ip: String): Boolean
 
@@ -162,6 +174,10 @@ data class Prefs(
     val tailnet: String = "",
     /** The chosen setup of the user's own VPN, or empty. Never on together with [tailscale]. */
     val vpn: String = "",
+    /** Asks about servers that look suspicious but are on no list. */
+    val smartEngine: Boolean = true,
+    /** Start of the first week, in which the engine only records. 0 before its first run. */
+    val engineSince: Long = 0,
     /** Runs the proxy for devices on the phone's hotspot. */
     val hotspot: Boolean = false,
     /** Asks for a fingerprint, face or PIN before the screens open. */

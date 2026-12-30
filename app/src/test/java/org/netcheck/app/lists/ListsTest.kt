@@ -76,6 +76,7 @@ class ListsTest {
         assertEquals("other.net", lists.tracker("x.other.net"))
         assertEquals("eclick.vn", lists.tracker("s.eclick.vn"))
         assertEquals("c.amazon-adsystem.com", lists.tracker("c.amazon-adsystem.com"))
+        assertEquals("123gov22.com", lists.tracker("a9v1.123gov22.com"))
         assertNull(lists.tracker("www.googletagmanager.com"))
         assertNull(lists.tracker("example.com"))
         assertNull(lists.tracker("notother.net"))

@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,8 +24,11 @@ class PolicyImpl(private val context: Context) : Policy {
     private val store = Graph.store as StoreImpl
     private val networks = HashMap<Network, NetworkCapabilities>()
 
+    /** Asked name to the names it points to. Android shares its DNS cache, so an app may never ask itself. */
+    private val realNames = LruCache<String, List<String>>(4096)
+
     @Volatile private var onWifi = false
-    @Volatile private var rules = build(store.config.value, Graph.settings.state.value)
+    @Volatile private var rules = build(store.config.value, Graph.settings.state.value, emptySet())
 
     init {
         // The default request leaves out VPNs, so this is the real network under ours.
@@ -48,7 +52,9 @@ class PolicyImpl(private val context: Context) : Policy {
         }
         scope.launch {
             // The package index is an input because a reinstalled app gets a new uid.
-            combine(store.config, Graph.settings.state, store.index) { config, prefs, _ -> build(config, prefs) }
+            combine(store.config, Graph.settings.state, store.allowedOnce, store.index) { config, prefs, once, _ ->
+                build(config, prefs, once)
+            }
                 .collect {
                     if (it != rules) {
                         rules = it
@@ -58,25 +64,23 @@ class PolicyImpl(private val context: Context) : Policy {
         }
     }
 
-    override fun decide(uid: Int, daddr: String, dport: Int, protocol: Int, host: String?): Decision =
-        rules.decide(uid, daddr, dport, host, onWifi, Graph.lists, protocol)
+    override fun decide(uid: Int, daddr: String, dport: Int, protocol: Int, host: String?): Decision {
+        val decision = rules.decide(uid, daddr, dport, host, onWifi, Graph.lists, protocol)
+        val real = host?.let(realNames::get)
+        if (!decision.allow || real == null) return decision
+        return rules.decideName(uid, listOf(host) + real, Graph.lists)
+    }
 
     override fun isAppBlocked(uid: Int) = rules.isAppBlocked(uid, onWifi)
 
     override fun decideDownload(uid: Int, daddr: String, host: String?, program: Boolean) =
         rules.decideDownload(uid, daddr, host, program, store.installers.value)
 
-    override fun isDomainBlocked(name: String, uid: Int): Boolean {
-        val r = rules
-        if (!r.blockingOn) return false
-        if (matchServer(name, r.servers) != null) return true
-        r.dnsAnswer(uidKey(uid), name)?.let { return !it }
-        val list = if (r.blockMalware) blockableServer(Graph.lists, name) else null
-        if (list != null) {
-            store.badDomain(name, list, uid)
-            return true
-        }
-        return r.blockTrackerDns && Graph.lists.tracker(name) != null
+    override fun isDomainBlocked(names: List<String>, uid: Int): Boolean {
+        if (names.size > 1) realNames.put(names.first(), names.drop(1))
+        val decision = rules.decideName(uid, names, Graph.lists)
+        if (!decision.allow) store.nameBlocked(names.first(), uid, decision)
+        return !decision.allow
     }
 
     private fun updateWifi() {
@@ -91,7 +95,7 @@ class PolicyImpl(private val context: Context) : Policy {
 
     private fun answerUid(pkg: String) = if (pkg.isEmpty()) ANY_UID else uidOf(context, pkg)
 
-    private fun build(config: Config, prefs: Prefs): Rules {
+    private fun build(config: Config, prefs: Prefs, once: Set<String>): Rules {
         val on = config.rules.filter { it.enabled }
         fun uids(test: (AppChoice) -> Boolean) =
             config.apps.filterValues(test).keys.mapNotNull { uidOf(context, it) }.toSet()
@@ -110,8 +114,8 @@ class PolicyImpl(private val context: Context) : Policy {
             servers = on.filter { it.kind == RuleKind.SERVER }.map { it.value }.toSet(),
             blockDownloads = prefs.blockDownloads,
             storeUids = STORES.mapNotNull { uidOf(context, it) }.toSet(),
-            answers = config.rules.filter { it.kind == RuleKind.ALLOW }
-                .groupBy({ answerUid(it.value.substringBefore('|')) }, { it.value.substringAfter('|') to it.enabled })
+            answers = (config.rules.filter { it.kind == RuleKind.ALLOW }.map { it.value to it.enabled } + once.map { it to true })
+                .groupBy({ (key) -> answerUid(key.substringBefore('|')) }, { (key, allow) -> key.substringAfter('|') to allow })
                 .mapNotNull { (uid, servers) -> uid?.let { it to servers.toMap() } }.toMap(),
         )
     }

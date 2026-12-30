@@ -23,6 +23,9 @@ You need Android 10 or newer. There is no root access to set up and no account t
 - Gives new apps from outside a store no internet until you allow them, and scans them first.
 - Remembers your answer for each app and server.
 - Blocks ads and trackers for all apps or only the apps you choose. This is on from the start.
+- Blocks ad and tracking servers that hide behind another name.
+- Lists every blocked server with the reason. You can allow one for an hour, for one app or for every app, and undo it later.
+- Looks for suspicious servers that are on no list. The smart engine adds up warning signs, such as large uploads while the screen is off. It only records for the first 7 days, then asks you at most 3 times a day. It never blocks on its own.
 - Can also block all new apps until you allow them, and unencrypted web connections.
 
 Blocking works only while Netcheck is watching. It starts again by itself after an update. To leave no gap, turn on Android's VPN lock. Settings, VPN lock shows the steps.

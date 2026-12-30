@@ -254,6 +254,17 @@ internal val SOURCES = listOf(
 
 /** Ad servers that the public lists missed on top websites in December 2026. docs/SOURCES.md tells how they were chosen. */
 internal val EXTRA_ADS = setOf(
+    // Betting sites and link shorteners behind the banners on guphim.cfd.
+    "123gov22.com",
+    "8e15.com",
+    "8i17.com",
+    "8m10.com",
+    "bitlyvnm.com",
+    "bittyvn.com",
+    "bityvnn.com",
+    "llvn07.com",
+    "tinyurlvi.com",
+    // Ad and tracking servers.
     "ads.tiktokw.eu",
     "analytics.tiktokw.eu",
     "auto-cdn.likr.com.tw",
@@ -308,6 +319,24 @@ private val ESSENTIAL = listOf(
 internal val NEVER_FLAG: Set<String> = ESSENTIAL.flatMap { host -> generateSequence(host, ::parentDomain).toList() }.toHashSet()
 
 internal fun parentDomain(host: String): String? = host.substringAfter('.', "").ifEmpty { null }
+
+/** Sign-in, payment, message and phone services. The engine never asks about these or their subdomains. */
+internal val PROTECTED = setOf(
+    // Sign-in and phone services
+    "google.com", "googleapis.com", "gstatic.com", "android.com", "gvt1.com", "gvt2.com", "apple.com", "icloud.com",
+    "microsoft.com", "microsoftonline.com", "live.com", "office.com", "office365.com", "outlook.com", "windows.net",
+    "okta.com", "auth0.com", "amazon.com", "a2z.com", "amazonaws.com", "github.com", "samsung.com", "lge.com",
+    "lgthinq.com", "lgeapi.com", "tailscale.com", "facebook.com", "instagram.com", "vneid.gov.vn", "gov.vn",
+    // Payments and banks
+    "paypal.com", "stripe.com", "stripe.network", "visa.com", "mastercard.com", "braintreegateway.com", "adyen.com",
+    "momo.vn", "vnpay.vn", "vnpayment.vn", "zalopay.vn", "viettelpay.vn", "shopeepay.vn", "napas.com.vn",
+    "vietcombank.com.vn", "techcombank.com.vn", "bidv.com.vn", "vietinbank.vn", "agribank.com.vn", "mbbank.com.vn",
+    "acb.com.vn", "vpbank.com.vn", "tpb.vn", "sacombank.com.vn", "vib.com.vn", "hdbank.com.vn", "ocb.com.vn",
+    // Messages and calls
+    "whatsapp.com", "whatsapp.net", "messenger.com", "telegram.org", "t.me", "signal.org", "zalo.me", "zaloapp.com",
+    "zadn.vn", "viber.com", "line.me", "naver.jp", "line-apps.com", "wechat.com", "discord.com", "discord.gg", "discordapp.com",
+    "discord.media", "skype.com", "zoom.us", "slack.com", "slack-msgs.com",
+)
 
 /** Freedom House 2025 "Not free", plus Hong Kong and Macao. */
 internal val NOT_FREE = (

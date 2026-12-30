@@ -122,6 +122,9 @@ private fun Details(nav: NavController, app: AppInfo) {
             }
         }
         if (app.installed && app.uid >= 0) item {
+            SwitchLine("Trust this app", app.kept, "Shows its ads and skips warnings. Known malware servers stay blocked.") {
+                scope.launch { Graph.store.setTrusted(app.pkg, it) }
+            }
             MoreLine("Watch list", watched.find { it.pkg == app.pkg }?.let { watchState(it) } ?: "Not watched") {
                 nav.navigate("${Route.WATCH}/${Uri.encode(app.pkg)}")
             }

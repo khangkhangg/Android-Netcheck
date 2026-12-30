@@ -12,7 +12,7 @@ import org.netcheck.app.core.Settings
 import org.netcheck.app.core.Theme
 
 /** Not part of a backup, because they describe this phone or its Tailscale sign-in. */
-private val OF_THIS_PHONE = setOf("watching", "watchSummary", "onboarded", "tailscale", "tailnet", "appLock")
+private val OF_THIS_PHONE = setOf("watching", "watchSummary", "onboarded", "tailscale", "tailnet", "appLock", "engineSince")
 
 class SettingsImpl(context: Context) : Settings {
     private val file = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -95,6 +95,8 @@ class SettingsImpl(context: Context) : Settings {
             tailscale = f.getBoolean("tailscale", d.tailscale),
             tailnet = f.getString("tailnet", null) ?: d.tailnet,
             vpn = f.getString("vpn", null) ?: d.vpn,
+            smartEngine = f.getBoolean("smartEngine", d.smartEngine),
+            engineSince = f.getLong("engineSince", d.engineSince),
             hotspot = f.getBoolean("hotspot", d.hotspot),
             appLock = f.getBoolean("appLock", d.appLock),
         )
@@ -129,6 +131,8 @@ class SettingsImpl(context: Context) : Settings {
         putBoolean("tailscale", p.tailscale)
         putString("tailnet", p.tailnet)
         putString("vpn", p.vpn)
+        putBoolean("smartEngine", p.smartEngine)
+        putLong("engineSince", p.engineSince)
         putBoolean("hotspot", p.hotspot)
         putBoolean("appLock", p.appLock)
     }

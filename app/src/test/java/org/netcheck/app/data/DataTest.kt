@@ -24,6 +24,7 @@ private object FakeLists : Lists {
     override fun tracker(host: String) = "Ads".takeIf { host == "ads.example.com" }
     override fun badServer(hostOrIp: String) = if (hostOrIp == "family.example.com") "FamilyTool (watchware)" else "List".takeIf { hostOrIp == "ads.example.com" || hostOrIp == "192.168.1.1" }
     override fun riskyAddress(ip: String) = false
+    override fun listsWith(host: String) = emptyList<String>()
     override fun isNotFree(country: String) = country == "CN"
     override fun countryName(country: String) = country
     override fun spywareApp(pkg: String, certificates: List<String>): String? = null
@@ -87,6 +88,55 @@ class DataTest {
         assertEquals("Not allowed for this app: ads.example.com", everyApp.reason(uid = 10006))
     }
 
+    @Test fun hiddenNamesAreJudged() {
+        val rules = Rules(ownUid = 1, blockTrackers = true)
+        fun reason(rules: Rules, vararg names: String) = rules.decideName(10005, names.toList(), FakeLists).reason
+        val names = arrayOf("shop.example.org", "ads.example.com")
+        assertNull(reason(rules, "shop.example.org", "cdn.example.org"))
+        assertEquals("Ad or tracker: Ads, hidden behind this name: ads.example.com", reason(rules, *names))
+        assertEquals("Known bad server: List, hidden behind this name: ads.example.com", reason(rules.copy(blockMalware = true), *names))
+        assertNull(reason(rules.copy(blockingOn = false), *names))
+        assertNull(reason(rules.copy(answers = mapOf(10005 to mapOf("shop.example.org" to true))), *names))
+        assertNull("essential", reason(rules, "www.google.com", "ads.example.com"))
+    }
+
+    @Test fun sharedAddressesStayOpen() {
+        val ad = "ads.example.com"
+        fun name(vararg looked: Pair<Int, String>, uid: Int = 10005, quic: Boolean = false) =
+            chooseName(looked.toList(), uid, quic) { it != ad }
+        assertEquals("good.org", name(10005 to ad, 10005 to "good.org"))
+        assertEquals("QUIC hides which one it is", ad, name(10005 to "good.org", 10005 to ad, quic = true))
+        assertEquals(ad, name(10005 to ad))
+        assertNull("another app asked", name(10006 to ad))
+        assertEquals("good.org", name(10006 to "good.org"))
+        assertEquals("Android asked for the app", ad, name(1000 to ad))
+        assertEquals("no app name", ad, name(10006 to ad, uid = -1))
+        assertNull(name())
+    }
+
+    @Test fun engineNeedsSeveralSigns() {
+        val clock = List(20) { it * 600_000L }
+        fun points(
+            server: String, times: List<Long> = listOf(0), sent: Long = 0, named: Boolean = true,
+            notFree: Boolean = false, plain: Boolean = false, address: Boolean = false, app: Boolean = false,
+        ) = guess(ServerUse(Contacts("a", server, named, times), Unseen("a", sent, 0), notFree, plain, address), "A", 1, app)?.points
+        assertNull("name only", points("ads.example.org"))
+        assertNull("backup app", points("backup.example.org", clock, 50_000_000))
+        assertEquals(60, points("ads.example.org", clock))
+        assertEquals(60, points("8e15.com", sent = 50_000_000))
+        assertEquals(75, points("backup.example.org", clock, 50_000_000, app = true))
+        assertEquals(60, points("1.2.3.4", clock, named = false, notFree = true))
+        assertNull("protected", points("ads.zalo.me", clock, 50_000_000, app = true))
+        assertEquals(100, points("ads.example.org", clock, 50_000_000, notFree = true, plain = true, address = true, app = true))
+        assertTrue(hasAdWord("ads2.example.com"))
+        assertFalse(hasAdWord("uploads.example.com"))
+        listOf("8e15.com", "a.123gov22.com", "x1y2.com.vn").forEach { assertTrue(it, looksMadeUp(it)) }
+        listOf("163.com", "llvn07.com", "s3-1-w.example.com", "web24.com", "localhost").forEach { assertFalse(it, looksMadeUp(it)) }
+        assertTrue(engineLearns(0, 5))
+        assertTrue(engineLearns(1, LEARN_MS))
+        assertFalse(engineLearns(1, LEARN_MS + 1))
+    }
+
     @Test fun suspiciousDownloads() {
         val rules = Rules(ownUid = 1, blockDownloads = true, storeUids = setOf(10007), answers = mapOf(10008 to mapOf("new.example" to true)))
         val installers = mapOf(10005 to setOf("old.example"), 10008 to emptySet())
@@ -131,18 +181,22 @@ class DataTest {
 
         val off = Rules(ownUid = 1)
         assertNull(off.reason())
-        assertFalse(off.blockTrackerDns)
+        assertFalse(off.blocksAdNames(10005))
         val everyApp = off.copy(blockTrackers = true)
         assertEquals("Ad or tracker: Ads", everyApp.reason())
-        assertTrue(everyApp.blockTrackerDns)
+        assertTrue(everyApp.blocksAdNames(-1))
         val oneAllowed = everyApp.copy(trackerExceptionUids = setOf(10005))
         assertNull(oneAllowed.reason())
         assertEquals("Ad or tracker: Ads", oneAllowed.reason(uid = 10006))
-        assertFalse(oneAllowed.blockTrackerDns)
+        assertFalse(oneAllowed.blocksAdNames(-1))
+        assertFalse(oneAllowed.blocksAdNames(10005))
+        assertTrue(oneAllowed.blocksAdNames(10006))
         val oneChosen = off.copy(trackerExceptionUids = setOf(10005))
         assertEquals("Ad or tracker: Ads", oneChosen.reason())
         assertNull(oneChosen.reason(uid = 10006))
-        assertFalse(oneChosen.blockTrackerDns)
+        assertFalse(oneChosen.blocksAdNames(-1))
+        assertTrue(oneChosen.blocksAdNames(10005))
+        assertFalse(oneChosen.blocksAdNames(10006))
     }
 
     @Test fun localAddressesSkipCountryAndIpLists() {

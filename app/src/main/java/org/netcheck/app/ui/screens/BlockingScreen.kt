@@ -81,11 +81,13 @@ fun BlockingScreen(nav: NavController, onMenu: () -> Unit) {
                     else totals?.let { if (it.blocked == 1) "1 connection stopped today" else "${it.blocked} connections stopped today" },
                     { Icon(Icons.Shield, null, tint = Net.c.accent) },
                 ) { on -> Graph.settings.update { it.copy(blockingOn = on) } }
+                MoreLine("Blocked servers", "See what was stopped, and undo it") { nav.navigate(Route.BLOCKED) }
                 Section("Automatic rules")
                 SwitchLine("Known malware servers", prefs.blockMalware, "Lists update every day") { on ->
                     Graph.settings.update { it.copy(blockMalware = on) }
                 }
                 MoreLine("Ads and trackers", adState(prefs.adBlocking, apps)) { nav.navigate(Route.ADS) }
+                MoreLine("Smart engine", engineState(prefs)) { nav.navigate(Route.ENGINE) }
                 SwitchLine("Suspicious downloads", prefs.blockDownloads, "Stops them, then asks you") { on ->
                     Graph.settings.update { it.copy(blockDownloads = on) }
                 }

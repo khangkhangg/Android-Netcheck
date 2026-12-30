@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.netcheck.app.core.AdBlocking
 import org.netcheck.app.core.Alert
+import org.netcheck.app.core.BlockedServer
 import org.netcheck.app.core.Bucket
 import org.netcheck.app.core.Clues
 import org.netcheck.app.core.Conn
@@ -50,6 +51,7 @@ import org.netcheck.app.core.ConnStatus
 import org.netcheck.app.core.CountryUse
 import org.netcheck.app.core.Decision
 import org.netcheck.app.core.Graph
+import org.netcheck.app.core.Guess
 import org.netcheck.app.core.Risk
 import org.netcheck.app.core.RiskReason
 import org.netcheck.app.core.RuleKind
@@ -75,6 +77,7 @@ private const val DAY = 86_400_000L
 private const val SLOT = 300_000L
 private const val MINUTE = 60_000L
 private const val HOUR = 3_600_000L
+private const val MAX_QUESTIONS = 3
 private const val BLOCKED_SERVER = "Blocked a known bad server"
 private const val CHANNEL = "alerts"
 
@@ -215,12 +218,12 @@ class StoreImpl(private val context: Context) : Store {
             return@enqueue
         }
         if (!decision.allow) {
-            val attempt = Attempt(uid, key.daddr, key.dport)
+            val attempt = Attempt(uid, key.daddr.ifEmpty { host.orEmpty() }, key.dport)
             if (time - (attempts[attempt] ?: 0L) < RETRY) return@enqueue
             attempts[attempt] = time
         }
         val app = appFor(uid)
-        val country = if (isLocal(key.daddr)) UNKNOWN_COUNTRY else Graph.lists.country(key.daddr)
+        val country = if (key.daddr.isEmpty() || isLocal(key.daddr)) UNKNOWN_COUNTRY else Graph.lists.country(key.daddr)
         val conn = Live(
             key, uid, app.pkg, app.name, time, country, country != UNKNOWN_COUNTRY && Graph.lists.isNotFree(country),
             Graph.lists.owner(key.daddr), decision.reason, if (decision.allow) ConnStatus.OPEN else ConnStatus.BLOCKED,
@@ -264,9 +267,14 @@ class StoreImpl(private val context: Context) : Store {
         if (closed) close(it, System.currentTimeMillis())
     }
 
-    internal fun badDomain(name: String, list: String, uid: Int) = enqueue {
-        val app = if (uid < 0 || uidKey(uid) == SYSTEM_UID) null else appFor(uid)
-        alert(Severity.HIGH, RiskReason.Kind.MALWARE, BLOCKED_SERVER, serverDetail(app?.name, name, list), app?.pkg, null, ask = name)
+    /** The app never got an address, so the record has none. */
+    internal fun nameBlocked(name: String, uid: Int, decision: Decision) {
+        opened(ConnKey(17, 0, "", 53), uid, System.currentTimeMillis(), name, decision)
+        val list = decision.reason.orEmpty().substringAfter("$BAD_SERVER: ", "").ifEmpty { return }
+        enqueue {
+            val app = if (uid < 0 || uidKey(uid) == SYSTEM_UID) null else appFor(uid)
+            alert(Severity.HIGH, RiskReason.Kind.MALWARE, BLOCKED_SERVER, serverDetail(app?.name, name, list), app?.pkg, null, ask = name)
+        }
     }
 
     private fun serverDetail(app: String?, server: String, why: String) = "$server for ${app ?: "an app"}. $why"
@@ -366,7 +374,7 @@ class StoreImpl(private val context: Context) : Store {
             c.id = sql.insertOrThrow("conn", null, values)
             if (c.status != ConnStatus.BLOCKED) alertFirstContact(c)
         }
-        if (c.reason?.startsWith(BAD_SERVER) == true && !c.warnedServer) {
+        if (c.reason?.startsWith(BAD_SERVER) == true && !c.warnedServer && c.key.daddr.isNotEmpty()) {
             c.warnedServer = true
             val server = c.host ?: c.key.daddr
             val why = c.reason.orEmpty().removePrefix("$BAD_SERVER: ")
@@ -436,6 +444,53 @@ class StoreImpl(private val context: Context) : Store {
         behavior.value = found
         findInstallers()
         warn(before, merge(scan.value, found))
+        checkServers(now)
+    }
+
+    /** Looks for bad servers that are on no list. It only asks, because these signs are not proof. */
+    private fun checkServers(now: Long) {
+        val prefs = Graph.settings.state.value
+        if (!prefs.smartEngine) return
+        if (prefs.engineSince == 0L) Graph.settings.update { it.copy(engineSince = now) }
+        val servers = db.query(
+            """SELECT pkg, COALESCE(host, daddr), host IS NOT NULL, GROUP_CONCAT(time), SUM(sent_off), SUM(received_off),
+               MAX(not_free), MIN(encrypted), MIN(daddr) FROM conn
+               WHERE time>? AND status<>'BLOCKED' AND dport NOT IN (53, 123, 853)
+               GROUP BY pkg, COALESCE(host, daddr) HAVING COUNT(*)<=5000""",
+            now - DAY,
+        ) { c ->
+            ServerUse(
+                Contacts(c.getString(0), c.getString(1), c.getInt(2) != 0, c.getString(3).split(',').map { it.toLong() }),
+                Unseen(c.getString(0), c.getLong(4), c.getLong(5)), c.getInt(6) != 0,
+                !c.isNull(7) && c.getInt(7) == 0, Graph.lists.riskyAddress(c.getString(8)),
+            ).takeIf { !isLocal(c.getString(8)) }
+        }.filterNotNull()
+        val found = servers.mapNotNull { use ->
+            val (pkg, server) = use.contacts.pkg to use.contacts.server
+            val app = index.value?.byPkg?.get(pkg)?.takeIf { !it.system } ?: return@mapNotNull null
+            if (config.value.apps[pkg]?.kept == true || isAnswered(pkg, server) || Graph.lists.tracker(server) != null) return@mapNotNull null
+            guess(use, app.name, now, scan.value[pkg].orEmpty().any { it.isSuspicious })
+        }
+        if (found.isEmpty()) return
+        found.forEach { g ->
+            db.writableDatabase.execSQL(
+                """INSERT OR REPLACE INTO guess(pkg, app, server, time, points, why, asked)
+                   VALUES(?, ?, ?, ?, ?, ?, COALESCE((SELECT asked FROM guess WHERE pkg=? AND server=?), 0))""",
+                arrayOf<Any>(g.pkg, g.app, g.server, g.time, g.points, g.why, g.pkg, g.server),
+            )
+        }
+        alertChanges.update { it + 1 }
+        if (engineLearns(Graph.settings.state.value.engineSince, now)) return
+        val left = MAX_QUESTIONS - db.query("SELECT 1 FROM guess WHERE asked>=?", today()) { 1 }.size
+        found.sortedByDescending { it.points }
+            .filter { !db.exists("SELECT 1 FROM guess WHERE pkg=? AND server=? AND asked>0", it.pkg, it.server) }
+            .take(left.coerceAtLeast(0)).forEach { g ->
+                alert(
+                    Severity.WATCH, RiskReason.Kind.TRAFFIC, "${g.app} uses a suspicious server",
+                    "${g.server}. ${g.why}. Not blocked yet", g.pkg, null, prefs.notifyHighRisk, g.server,
+                )
+                db.writableDatabase.execSQL("UPDATE guess SET asked=? WHERE pkg=? AND server=?", arrayOf<Any>(now, g.pkg, g.server))
+            }
     }
 
     private fun checkWatched(now: Long, since: Long) {
@@ -567,6 +622,7 @@ class StoreImpl(private val context: Context) : Store {
             execSQL("DELETE FROM conn WHERE time<?", arrayOf<Any>(oldest))
             execSQL("DELETE FROM alert WHERE time<?", arrayOf<Any>(oldest))
             execSQL("DELETE FROM slot WHERE slot<?", arrayOf<Any>(oldest / SLOT))
+            execSQL("DELETE FROM guess WHERE time<?", arrayOf<Any>(trimmed - 30 * DAY))
         }
     }
 
@@ -730,6 +786,23 @@ class StoreImpl(private val context: Context) : Store {
         db.query("SELECT $ALERT_COLUMNS FROM alert ORDER BY time DESC, id DESC LIMIT 500") { it.toAlert() }
     }.shared()
 
+    override val blocked = traffic.map {
+        // SQLite takes the other columns from the row with the latest time.
+        db.query(
+            """SELECT pkg, app, COALESCE(host, daddr), COUNT(*), MAX(time), COALESCE(reason, ''), id FROM conn
+               WHERE status='BLOCKED' AND COALESCE(reason, '') NOT LIKE 'App is blocked%'
+               GROUP BY pkg, COALESCE(host, daddr) ORDER BY MAX(time) DESC LIMIT 500""",
+        ) { BlockedServer(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getString(5), it.getLong(6)) }
+    }.shared()
+
+    override val guesses = alertChanges.map {
+        db.query("SELECT pkg, app, server, time, points, why, asked FROM guess ORDER BY points DESC, time DESC LIMIT 200") {
+            Guess(it.getString(0), it.getString(1), it.getString(2), it.getLong(3), it.getInt(4), it.getString(5), it.getLong(6))
+        }
+    }.shared()
+
+    override val allowedOnce = MutableStateFlow<Set<String>>(emptySet())
+
     override val rules = config.map { it.rules }.distinctUntilChanged()
 
     override val watched = combine(watchList.changes, index.filterNotNull()) { _, index ->
@@ -771,6 +844,7 @@ class StoreImpl(private val context: Context) : Store {
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override suspend fun clues(conn: Conn): Clues = withContext(Dispatchers.IO) {
+        if (conn.daddr.isEmpty()) return@withContext Clues()
         Clues(
             names = db.query(
                 "SELECT host FROM conn WHERE daddr=? AND host IS NOT NULL GROUP BY host ORDER BY MAX(time) DESC LIMIT 5",
@@ -861,6 +935,33 @@ class StoreImpl(private val context: Context) : Store {
     override suspend fun setKept(pkg: String, kept: Boolean) {
         edit { choose(listOf(pkg)) { it.copy(kept = kept) } }
         withContext(writer) { findInstallers() }
+    }
+
+    override suspend fun setTrusted(pkg: String, trusted: Boolean) {
+        edit {
+            choose(siblings(context, pkg)) {
+                it.copy(kept = trusted, allowAds = trusted, blockTrackers = it.blockTrackers && !trusted)
+            }
+        }
+        withContext(writer) { findInstallers() }
+    }
+
+    override suspend fun setAnswer(pkg: String?, server: String, allow: Boolean?) = edit {
+        val key = answerKey(pkg, server)
+        allowedOnce.update { it - key }
+        val name = pkg?.let { index.value?.byPkg?.get(it)?.name ?: storedApp(it)?.second ?: it } ?: "every app"
+        if (allow != null) putRule(RuleKind.ALLOW, key, name, allow)
+        else db.writableDatabase.delete("rule", "kind='ALLOW' AND value=?", arrayOf(key))
+    }
+
+    override suspend fun allowOnce(pkg: String?, server: String) {
+        val key = answerKey(pkg, server)
+        allowedOnce.update { it + key }
+        // shortcut: the timer stops while the phone sleeps, save the end time if an hour must be exact
+        scope.launch {
+            delay(HOUR)
+            allowedOnce.update { it - key }
+        }
     }
 
     override suspend fun watch(pkg: String, months: Int?) = withContext(writer) {
@@ -993,6 +1094,7 @@ class StoreImpl(private val context: Context) : Store {
                 delete("conn", null, null)
                 delete("slot", null, null)
                 delete("alert", null, null)
+                delete("guess", null, null)
             }
             watchList.clear()
             // Shared copies hold the same records. A running recording is still being written.

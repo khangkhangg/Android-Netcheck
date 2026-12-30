@@ -15,19 +15,21 @@ internal typealias Reasons = Map<String, List<RiskReason>>
 internal class Contacts(val pkg: String, val server: String, val named: Boolean, val times: List<Long>)
 
 /** Bytes of one app in one day while the screen was off. */
-internal class Unseen(val pkg: String, val sent: Long, val received: Long)
+internal class Unseen(val pkg: String, val sent: Long, val received: Long) {
+    val isLarge get() = sent >= MIN_UPLOAD && sent > 2 * received
+}
 
 internal val RiskReason.isAccess
     get() = kind == Kind.SCREEN_READER || kind == Kind.DEVICE_ADMIN || title == READS_NOTIFICATIONS
 
-private val RiskReason.isSuspicious get() = isAccess || kind == Kind.HIDDEN || kind == Kind.SIDELOADED
+internal val RiskReason.isSuspicious get() = isAccess || kind == Kind.HIDDEN || kind == Kind.SIDELOADED
 
 internal fun merge(a: Reasons, b: Reasons): Reasons =
     (a.keys + b.keys).associateWith { a[it].orEmpty() + b[it].orEmpty() }
 
 /** Many normal apps ask their own named server for news, so that counts only next to another warning sign. */
 internal fun behaviorReasons(unseen: List<Unseen>, contacts: List<Contacts>, scan: Reasons, size: (Long) -> String): Reasons {
-    val uploads = unseen.filter { it.sent >= MIN_UPLOAD && it.sent > 2 * it.received }
+    val uploads = unseen.filter { it.isLarge }
         .groupBy { it.pkg }.mapValues { (_, days) ->
             val most = days.maxOf { it.sent }
             listOf(RiskReason(Kind.TRAFFIC, "Uploads while the screen is off", "${size(most)} sent in one day. Backup apps do this too."))

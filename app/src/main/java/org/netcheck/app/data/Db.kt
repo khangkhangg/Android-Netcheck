@@ -32,7 +32,7 @@ internal data class Config(val rules: List<Rule>, val apps: Map<String, AppChoic
     val blockedApps = rules.filter { it.enabled && it.kind == RuleKind.APP }.map { it.value }.toSet()
 }
 
-internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 6) {
+internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", null, 7) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -64,6 +64,7 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
             "INSERT INTO rule(kind, value, label) VALUES('COUNTRY', 'KP', 'North Korea')",
         ).forEach { db.execSQL(it) }
         createWatch(db)
+        db.execSQL(CREATE_GUESS)
     }
 
     private fun createWatch(db: SQLiteDatabase) = listOf(
@@ -77,6 +78,7 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
     ).forEach { db.execSQL(it) }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 7) db.execSQL(CREATE_GUESS)
         if (oldVersion < 6) createWatch(db)
         if (oldVersion < 5) db.execSQL("ALTER TABLE alert ADD COLUMN ask TEXT")
         if (oldVersion < 4) {
@@ -108,6 +110,10 @@ internal class Db(context: Context) : SQLiteOpenHelper(context, "netcheck.db", n
         }.toMap(),
     )
 }
+
+private const val CREATE_GUESS =
+    """CREATE TABLE guess(pkg TEXT NOT NULL, app TEXT NOT NULL, server TEXT NOT NULL, time INTEGER NOT NULL,
+        points INTEGER NOT NULL, why TEXT NOT NULL, asked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(pkg, server))"""
 
 internal const val CONN_COLUMNS = "id, uid, pkg, app, time, ended, protocol, sport, daddr, dport, host, country, owner, " +
     "sent, received, status, encrypted, tracker, reason, preview, asked_by"

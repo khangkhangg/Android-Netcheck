@@ -285,6 +285,7 @@ int get_sni(
 
 #define DNS_QCLASS_IN 1
 #define DNS_QTYPE_A 1 // IPv4
+#define DNS_QTYPE_CNAME 5 // another name
 #define DNS_QTYPE_AAAA 28 // IPv6
 
 #define DNS_SVCB 64

@@ -50,6 +50,7 @@ import org.netcheck.app.core.Graph
 import org.netcheck.app.core.Rule
 import org.netcheck.app.core.RuleKind
 import org.netcheck.app.data.isLocal
+import org.netcheck.app.data.matchServer
 import org.netcheck.app.lists.TRACKERS
 import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Empty
@@ -67,12 +68,12 @@ fun ConnectionScreen(nav: NavController, id: Long) {
         TopBar("Connection details", back = true, onNav = { nav.navigateUp() })
         val list = found ?: return@Column
         if (list.isEmpty()) Empty("Connection not found", "Its record was deleted from this phone.")
-        else Details(list.first())
+        else Details(nav, list.first())
     }
 }
 
 @Composable
-private fun Details(conn: Conn) {
+private fun Details(nav: NavController, conn: Conn) {
     val context = LocalContext.current
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val rules by Graph.store.rules.collectAsStateWithLifecycle(emptyList())
@@ -94,7 +95,7 @@ private fun Details(conn: Conn) {
         add("Country" to countryLabel(conn.country))
         add("Network owner" to (conn.owner ?: "Unknown"))
         networkNote(conn.owner, conn.host, operators)?.let { add("About this network" to it) }
-        add("Server address" to conn.daddr)
+        add("Server address" to conn.daddr.ifEmpty { "None, the app did not get it" })
         val names = (listOfNotNull(conn.host) + clues.names).distinct()
         if (names.size > 1 || conn.uid == -1) {
             add("Names seen for this address" to names.joinToString("\n").ifEmpty { "None" })
@@ -111,6 +112,8 @@ private fun Details(conn: Conn) {
             sources.none { it.id == TRACKERS && it.updated > 0 } -> "Unknown"
             else -> "No"
         })
+        val lists = conn.host?.let(Graph.lists::listsWith).orEmpty()
+        if (lists.isNotEmpty()) add("On these lists" to lists.joinToString("\n"))
         if (conn.status == ConnStatus.BLOCKED) add("Blocked" to (conn.blockReason ?: "Yes"))
         add("Started" to DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(conn.time)))
         val end = conn.endTime
@@ -137,6 +140,7 @@ private fun Details(conn: Conn) {
             }
         }
         HorizontalDivider(color = Net.c.line)
+        if (conn.status == ConnStatus.BLOCKED) Unblock(nav, conn, rules)
         fields.forEach { (label, value) ->
             Row(
                 Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -156,7 +160,7 @@ private fun Details(conn: Conn) {
                 Net.c.text, style = Net.small.copy(fontFamily = FontFamily.Monospace),
             )
         }
-        if (reverseName == null && !isLocal(conn.daddr)) {
+        if (reverseName == null && conn.daddr.isNotEmpty() && !isLocal(conn.daddr)) {
             Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
                 Text(
                     "Your DNS server may know a name for this address. Asking sends the address to that server.",
@@ -194,7 +198,12 @@ private suspend fun lookUpName(ip: String): String? = withContext(Dispatchers.IO
     address.canonicalHostName.takeIf { it != address.hostAddress }
 }
 
-private fun List<Rule>.ruleFor(server: String) = find { it.kind == RuleKind.SERVER && it.value == server }
+/** The rule for a parent domain also blocks the server, so unblocking has to find that one. */
+private fun List<Rule>.ruleFor(server: String): Rule? {
+    val own = filter { it.kind == RuleKind.SERVER }
+    val blocking = matchServer(server, own.filter { it.enabled }.map { it.value }.toSet())
+    return own.find { it.value == (blocking ?: server) }
+}
 
 internal fun List<Rule>.blocksServer(server: String) = ruleFor(server)?.enabled == true
 

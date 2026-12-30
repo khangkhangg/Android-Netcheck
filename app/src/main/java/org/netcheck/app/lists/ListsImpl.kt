@@ -269,6 +269,14 @@ class ListsImpl : Lists {
         return null
     }
 
+    override fun listsWith(host: String): List<String> {
+        val names = domains(host.lowercase().trimEnd('.')).filter { it !in NEVER_FLAG }.toList()
+        val ids = listOf(TRACKERS, TRACKERS_VN, SERVERS).filter { id -> names.any { tables[id]?.hasDomain(it) == true } } +
+            listOf(SERVERS_PL, SERVERS_TW, SERVERS_VN).filter { id -> names.firstOrNull()?.let { tables[id]?.hasDomain(it) } == true }
+        return sources.value.filter { it.id in ids }.map { it.name } +
+            listOfNotNull("Netcheck".takeIf { names.any(EXTRA_ADS::contains) })
+    }
+
     override fun riskyAddress(ip: String) = parseIp(ip)?.takeIf { !it.v6 }?.let { tables[ADDRESSES]?.rangeName(it) } != null
 
     /** The country of the phone does not count, because most apps use servers close by. */

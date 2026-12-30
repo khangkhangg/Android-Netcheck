@@ -2,9 +2,11 @@ package org.netcheck.app.data
 
 import org.netcheck.app.core.Decision
 import org.netcheck.app.core.Lists
+import org.netcheck.app.lists.NEVER_FLAG
 
 internal const val UNKNOWN_COUNTRY = "??"
 internal const val BAD_SERVER = "Known bad server"
+internal const val AD = "Ad or tracker"
 internal const val DOWNLOAD = "Suspicious download"
 internal const val SYSTEM_UID = 1000
 /** Answers for every app, given when Android did not name the app. */
@@ -34,8 +36,10 @@ internal data class Rules(
     /** Uid to servers that the user allowed (true) or blocked (false) for that app. */
     val answers: Map<Int, Map<String, Boolean>> = emptyMap(),
 ) {
-    /** DNS questions come without an app, so one exception rules out blocking them. */
-    val blockTrackerDns get() = blockTrackers && trackerExceptionUids.isEmpty()
+    /** DNS questions can come without an app. Then one exception rules out blocking them. */
+    fun blocksAdNames(key: Int) =
+        if (key < 0 || key == SYSTEM_UID) blockTrackers && trackerExceptionUids.isEmpty()
+        else blockTrackers != (key in trackerExceptionUids)
 
     fun isAppBlocked(uid: Int, onWifi: Boolean) = blockingOn && uid != ownUid && appBlock(uidKey(uid), onWifi) != null
 
@@ -72,7 +76,7 @@ internal data class Rules(
             if (bad != null) return block("$BAD_SERVER: $bad")
         }
         if (blockTrackers != (key in trackerExceptionUids)) {
-            if (host != null) lists.tracker(host)?.let { return block("Ad or tracker: $it") }
+            if (host != null) lists.tracker(host)?.let { return block("$AD: $it") }
             // Browsers with encrypted DNS hide the name here. Over TCP they show it, so the ads can be found.
             else if (protocol == UDP && dport == 443 && !local) return block("Server name is hidden, so the app tries another way")
         }
@@ -94,6 +98,25 @@ internal data class Rules(
     /** DNS questions can come without an app. Then the name passes when any app may use it, and the connection decides. */
     fun dnsAnswer(key: Int, name: String): Boolean? = answer(key, name, null)
         ?: true.takeIf { (key < 0 || key == SYSTEM_UID) && answers.keys.any { answer(it, name, null) == true } }
+
+    /** The asked name comes first in [names], then the names it points to. */
+    fun decideName(uid: Int, names: List<String>, lists: Lists): Decision {
+        if (!blockingOn) return ALLOW
+        val key = uidKey(uid)
+        for (name in names) {
+            matchServer(name, servers)?.let { return block("Server is blocked: $it") }
+            dnsAnswer(key, name)?.let {
+                return if (it) ALLOW else block("Not allowed for this app: $name")
+            }
+        }
+        // Essential servers can point to a shared host that a list contains.
+        for (name in if (names.first() in NEVER_FLAG) names.take(1) else names) {
+            val behind = if (name == names.first()) "" else ", hidden behind this name: $name"
+            if (blockMalware) blockableServer(lists, name)?.let { return block("$BAD_SERVER: $it$behind") }
+            if (blocksAdNames(key)) lists.tracker(name)?.let { return block("$AD: $it$behind") }
+        }
+        return ALLOW
+    }
 
     /** [installers] has the uids that may install other apps, with the servers that each has used before. */
     fun decideDownload(uid: Int, daddr: String, host: String?, program: Boolean, installers: Map<Int, Set<String>>): Decision {
@@ -121,6 +144,21 @@ internal fun uidKey(uid: Int) = when {
     uid < 0 -> -1
     uid % 100_000 < 10_000 -> SYSTEM_UID
     else -> uid
+}
+
+/**
+ * Many servers can share one address, so it can have several names. [looked] has the uid and name of
+ * each lookup, newest first. A name from another app never blocks, and a mixed address stays open,
+ * because TLS shows the real name later. QUIC hides it, so there one bad name is enough: the app
+ * then tries TCP.
+ */
+internal fun chooseName(
+    looked: List<Pair<Int, String>>, uid: Int, quic: Boolean, allowed: (String) -> Boolean,
+): String? {
+    val (own, others) = looked.partition { (asker) -> uid < 0 || asker == uid || asker < 10_000 }
+    if (own.isEmpty()) return others.map { it.second }.firstOrNull(allowed)
+    val names = own.map { it.second }
+    return names.firstOrNull { allowed(it) != quic } ?: names.first()
 }
 
 /** The entry of [servers] that is [host] or a parent domain of it. */

@@ -39,7 +39,25 @@ Spamhaus data is downloaded on the phone only, at most once a day unless the use
 
 ## Extra ad servers
 
-`EXTRA_ADS` in `Sources.kt` has 42 ad and tracking servers that HaGeZi pro and hostsVN missed. In December 2026, 88 websites in Vietnam and 79 in the US were opened in a phone-sized browser, and the servers of social networks were checked against public lists. Servers that also run logins, videos, consent questions or tapped links were left out, such as `www.googletagmanager.com`, `ad.doubleclick.net`, `connect.facebook.net` and `imasdk.googleapis.com`.
+`EXTRA_ADS` in `Sources.kt` has 42 ad and tracking servers that HaGeZi pro and hostsVN missed. In December 2026, 88 websites in Vietnam and 79 in the US were opened in a phone-sized browser, and the servers of social networks were checked against public lists. Servers that also run logins, videos, consent questions or tapped links were left out, such as `www.googletagmanager.com`, `ad.doubleclick.net`, `connect.facebook.net` and `imasdk.googleapis.com`. It also has 9 betting sites and link shorteners that the banners on `guphim.cfd` open. The banners themselves come from `guphim.cfd`, so they still show.
+
+## Smart engine
+
+The engine uses no list and sends nothing. It gives points for warning signs, and asks from 60 points. No single sign is enough.
+
+| Sign | Points |
+| --- | --- |
+| Its address is on the HaGeZi threat address list | 40 |
+| Its name has a word such as `ads` or `tracking` | 35 |
+| Its name looks made up, such as `8e15.com` | 30 |
+| Large uploads while the screen is off | 30 |
+| Contacted at regular times | 25 |
+| It has no name | 20 |
+| The app has other warning signs | 20 |
+| In a country rated not free | 15 |
+| Data without encryption | 10 |
+
+`PROTECTED` in `Sources.kt` names sign-in, payment, bank and message services that it never asks about.
 
 ## Corrections made by the app
 

@@ -57,6 +57,18 @@ data class Alert(
     val pkg: String?, val connId: Long?, val ask: String? = null,
 )
 
+/** [connId] is the latest try. */
+data class BlockedServer(
+    val pkg: String, val app: String, val server: String, val times: Int, val time: Long,
+    val reason: String, val connId: Long,
+)
+
+/** A server on no list with enough warning signs in [why]. [asked] is the time of the question, or 0. */
+data class Guess(
+    val pkg: String, val app: String, val server: String, val time: Long, val points: Int,
+    val why: String, val asked: Long = 0,
+)
+
 enum class RuleKind { APP, COUNTRY, SERVER, NUMBER, CALL_COUNTRY, ALLOW }
 /**
  * [value] is a package, country code, host or IP, or E.164 number. Every rule blocks, except ALLOW:

@@ -79,6 +79,29 @@ int32_t get_qname(const uint8_t *data, const size_t datalen, uint16_t off, char 
     return (c ? off : ptr);
 }
 
+// Netcheck: a server can hide behind another name, so the policy gets all names, split by spaces
+static void add_cnames(const uint8_t *data, const size_t datalen, int32_t off, int acount,
+                       char *names, const size_t size) {
+    char name[DNS_QNAME_MAX + 1];
+    for (int a = 0; a < acount; a++) {
+        off = get_qname(data, datalen, (uint16_t) off, name);
+        if (off <= 0 || off + 10 > datalen)
+            return;
+        uint16_t qtype = ntohs(*((uint16_t *) (data + off)));
+        uint16_t rdlength = ntohs(*((uint16_t *) (data + off + 8)));
+        off += 10;
+        if (off + rdlength > datalen)
+            return;
+        if (qtype == DNS_QTYPE_CNAME &&
+            get_qname(data, datalen, (uint16_t) off, name) > 0 &&
+            strlen(names) + strlen(name) + 2 <= size) {
+            strcat(names, " ");
+            strcat(names, name);
+        }
+        off += rdlength;
+    }
+}
+
 void parse_dns_response(const struct arguments *args, const struct ng_session *s,
                         const uint8_t *data, size_t *datalen) {
     if (*datalen < sizeof(struct dns_header) + 1) {
@@ -126,6 +149,13 @@ void parse_dns_response(const struct arguments *args, const struct ng_session *s
 
         short svcb = 0;
         int32_t aoff = off;
+
+        // Netcheck: judged first, because the names of blocked servers must not be saved
+        char names[(DNS_QNAME_MAX + 1) * 8];
+        strcpy(names, qname);
+        add_cnames(data, *datalen, off, acount, names, sizeof(names));
+        jboolean blocked = is_domain_blocked(
+                args, names, s->protocol == IPPROTO_UDP ? s->udp.uid : s->tcp.uid);
         for (int a = 0; a < acount; a++) {
             off = get_qname(data, *datalen, (uint16_t) off, name);
             if (off > 0 && off + 10 <= *datalen) {
@@ -153,7 +183,7 @@ void parse_dns_response(const struct arguments *args, const struct ng_session *s
                         }
 
                         // Netcheck: tell which app asked
-                        dns_resolved(args, qname, name, rd, ttl,
+                        if (!blocked) dns_resolved(args, qname, name, rd, ttl,
                                      s->protocol == IPPROTO_UDP ? s->udp.uid : s->tcp.uid);
                         log_android(ANDROID_LOG_DEBUG,
                                     "DNS answer %d qname %s qtype %d ttl %d data %s",
@@ -184,8 +214,7 @@ void parse_dns_response(const struct arguments *args, const struct ng_session *s
         }
 
         if (qcount > 0 &&
-            (svcb || is_domain_blocked(args, qname,
-                                      s->protocol == IPPROTO_UDP ? s->udp.uid : s->tcp.uid))) {
+            (svcb || blocked)) {
             dns->qr = 1;
             dns->aa = 0;
             dns->tc = 0;

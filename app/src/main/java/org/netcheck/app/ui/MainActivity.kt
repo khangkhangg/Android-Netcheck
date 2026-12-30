@@ -72,10 +72,12 @@ import org.netcheck.app.core.Theme
 import org.netcheck.app.ui.screens.AdsScreen
 import org.netcheck.app.ui.screens.AlertsScreen
 import org.netcheck.app.ui.screens.AppScreen
+import org.netcheck.app.ui.screens.BlockedScreen
 import org.netcheck.app.ui.screens.BlockingScreen
 import org.netcheck.app.ui.screens.CallRulesScreen
 import org.netcheck.app.ui.screens.CallsScreen
 import org.netcheck.app.ui.screens.ConnectionScreen
+import org.netcheck.app.ui.screens.EngineScreen
 import org.netcheck.app.ui.screens.HotspotScreen
 import org.netcheck.app.ui.screens.ListsScreen
 import org.netcheck.app.ui.screens.MainTabs
@@ -208,6 +210,8 @@ private fun Screens(nav: NavHostController, onMenu: () -> Unit, onTab: (Int) -> 
         composable(Route.CALL_RULES) { CallRulesScreen(nav, onMenu) }
         composable(Route.BLOCKING) { BlockingScreen(nav, onMenu) }
         composable(Route.ADS) { AdsScreen(nav) }
+        composable(Route.BLOCKED) { BlockedScreen(nav) }
+        composable(Route.ENGINE) { EngineScreen(nav) }
         composable(Route.SETTINGS) { SettingsScreen(nav, onMenu) }
         composable(Route.LISTS) { ListsScreen(nav, onMenu) }
         composable(Route.VPN) { VpnScreen(nav) }
