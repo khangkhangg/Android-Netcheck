@@ -67,12 +67,19 @@ private fun info(id: String, name: String, purpose: String, url: String, license
 
 private fun raw(path: String): (LocalDate) -> List<String> = { listOf("https://raw.githubusercontent.com/$path") }
 
+/** GitHub suspended this author's account in December 2026, and these are the author's own copies. */
+private fun hagezi(path: String): (LocalDate) -> List<String> = {
+    listOf("https://gitlab.com/hagezi/mirror/-/raw/main", "https://codeberg.org/hagezi/mirror2/raw/branch/main")
+        .map { "$it/dns-blocklists/$path" }
+}
+
 private fun dbIp(kind: String): (LocalDate) -> List<String> = { today ->
     listOf(today, today.minusMonths(1)).map {
         "https://download.db-ip.com/free/dbip-$kind-lite-${it.format(DateTimeFormatter.ofPattern("yyyy-MM"))}.csv.gz"
     }
 }
 
+/** The FCC site refuses phones in Vietnam. .github/workflows/fcc.yml runs the same query every day. */
 private fun fcc(today: LocalDate): List<String> {
     val query = listOf(
         "\$select" to "caller_id_number,count(*) as n,max(issue_date) as last",
@@ -82,7 +89,10 @@ private fun fcc(today: LocalDate): List<String> {
         "\$order" to "n DESC",
         "\$limit" to "50000",
     ).joinToString("&") { (k, v) -> URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(v, "UTF-8") }
-    return listOf("https://opendata.fcc.gov/resource/vakf-fz8e.json?$query")
+    return listOf(
+        "https://raw.githubusercontent.com/khangkhangg/Android-Netcheck/data/fcc.json",
+        "https://opendata.fcc.gov/resource/vakf-fz8e.json?$query",
+    )
 }
 
 private const val ANDRODR_DATA = "android-sigma-rules/rules/main/ioc-data"
@@ -190,8 +200,8 @@ internal val SOURCES = listOf(
         maxMb = 100, minEntries = 200_000, urls = dbIp("asn"), monthly = true,
     ) { input, _ -> parseOwners(input) },
     Source(
-        info(TRACKERS, "HaGeZi pro", "Finds ad and tracker servers", "https://github.com/hagezi/dns-blocklists", "GPL-3.0"),
-        maxMb = 15, minEntries = 20_000, urls = raw("hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"),
+        info(TRACKERS, "HaGeZi pro", "Finds ad and tracker servers", "https://gitlab.com/hagezi/mirror", "GPL-3.0"),
+        maxMb = 15, minEntries = 20_000, urls = hagezi("wildcard/pro-onlydomains.txt"),
     ) { input, _ -> parseDomains(input) },
     Source(
         info(TRACKERS_VN, "hostsVN", "Finds ad servers in Vietnam", "https://github.com/bigdargon/hostsVN", "MIT"),
@@ -206,8 +216,8 @@ internal val SOURCES = listOf(
         maxMb = 5, minEntries = 80, urls = { listOf("https://gitlab.com/IzzyOnDroid/repo/-/raw/master/lib/libsmali.jsonl") },
     ) { input, _ -> parseLibraries(input) },
     Source(
-        info(SERVERS, "HaGeZi threat feed", "Finds suspicious servers", "https://github.com/hagezi/dns-blocklists", "GPL-3.0"),
-        maxMb = 30, minEntries = 50_000, urls = raw("hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"),
+        info(SERVERS, "HaGeZi threat feed", "Finds suspicious servers", "https://gitlab.com/hagezi/mirror", "GPL-3.0"),
+        maxMb = 30, minEntries = 50_000, urls = hagezi("wildcard/tif.medium-onlydomains.txt"),
     ) { input, _ -> parseDomains(input) },
     Source(
         info(SERVERS_PL, "CERT Polska", "Finds scam sites", "https://cert.pl/en/warning-list/", "Free for any use"),
@@ -223,8 +233,8 @@ internal val SOURCES = listOf(
         maxMb = 5, minEntries = 1000, urls = raw("bigdargon/hostsVN/master/extensions/threat/hosts"),
     ) { input, _ -> parseDomains(input) { it.removePrefix("0.0.0.0 ") } },
     Source(
-        info(ADDRESSES, "HaGeZi threat addresses", "Asks about dangerous addresses", "https://github.com/hagezi/dns-blocklists", "GPL-3.0"),
-        maxMb = 5, minEntries = 5000, urls = raw("hagezi/dns-blocklists/main/ips/tif.txt"),
+        info(ADDRESSES, "HaGeZi threat addresses", "Asks about dangerous addresses", "https://gitlab.com/hagezi/mirror", "GPL-3.0"),
+        maxMb = 5, minEntries = 5000, urls = hagezi("ips/tif.txt"),
     ) { input, _ -> parseAddresses(input) },
     Source(
         info(NETWORKS, "Spamhaus DROP", "Finds networks run by criminals", "https://www.spamhaus.org/drop/terms/", "Free with credit, (c) The Spamhaus Project"),
@@ -312,7 +322,7 @@ internal val EXTRA_ADS = setOf(
 private val ESSENTIAL = listOf(
     "connectivitycheck.gstatic.com", "connectivitycheck.android.com", "clients3.google.com", "www.google.com",
     "android.clients.google.com", "play.googleapis.com", "mtalk.google.com", "time.android.com", "dns.google",
-    "download.db-ip.com", "opendata.fcc.gov", "raw.githubusercontent.com", "gitlab.com", "www.spamhaus.org",
+    "download.db-ip.com", "opendata.fcc.gov", "raw.githubusercontent.com", "gitlab.com", "codeberg.org", "www.spamhaus.org",
 )
 
 /** List entries for an essential host, or for a parent of one such as google.com, are ignored. */

@@ -32,13 +32,21 @@ import org.netcheck.app.core.RuleKind
 import org.netcheck.app.lists.SPAM
 
 private const val CHANNEL = "calls"
-private const val DAY = 24 * 60 * 60 * 1000L
+private const val HOUR = 60 * 60 * 1000L
+private const val DAY = 24 * HOUR
+
+private const val SHORT_RING_MS = 5000
+
+private class LastCall(
+    val id: Long, val time: Long, val caller: Caller, val verdict: Verdict, val failedVerification: Boolean,
+)
 
 class CallsImpl : Calls {
     override val history = MutableStateFlow<List<CallRecord>>(emptyList())
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val rules = MutableStateFlow<List<Rule>?>(null)
     private val historyLock = Mutex()
+    @Volatile private var lastCall: LastCall? = null
     private lateinit var context: Context
     private lateinit var database: CallHistory
 
@@ -86,11 +94,34 @@ class CallsImpl : Calls {
         val rules = rules.value ?: return null
         val prefs = Graph.settings.state.value
         val phone = context.getSystemService(TelephonyManager::class.java)
-        val home = listOf(prefs.homeCountry, phone.simCountryIso, phone.networkCountryIso)
-            .firstOrNull { !it.isNullOrEmpty() }?.uppercase()
+        val home = homeCountry()
         val caller = parseCaller(raw, home)
         val spam = caller.e164?.let(Graph.lists::spam)
-        return caller to decide(caller, prefs, rules, spam, home, isEmergency(phone, raw, home))
+        val hourAgo = System.currentTimeMillis() - HOUR
+        val recent = history.value.count { it.number == caller.e164 && it.time >= hourAgo }
+        return caller to decide(caller, prefs, rules, spam, home, isEmergency(phone, raw, home), recent)
+    }
+
+    private fun homeCountry(): String? {
+        val phone = context.getSystemService(TelephonyManager::class.java)
+        return listOf(Graph.settings.state.value.homeCountry, phone.simCountryIso, phone.networkCountryIso)
+            .firstOrNull { !it.isNullOrEmpty() }?.uppercase()
+    }
+
+    internal fun isAbroad(caller: Caller): Boolean {
+        val home = homeCountry()
+        return home != null && caller.country != UNKNOWN_COUNTRY && caller.country != home
+    }
+
+    /** Warns when the last call was a short ring from abroad that nobody answered or declined. */
+    internal suspend fun missed(number: String?) {
+        val call = lastCall ?: return
+        val rang = System.currentTimeMillis() - call.time
+        if (parseCaller(number.orEmpty(), homeCountry()).e164 != call.caller.e164) return
+        if (rang > SHORT_RING_MS || call.verdict.action == CallAction.BLOCKED || !isAbroad(call.caller)) return
+        val note = listOfNotNull(call.verdict.note, SHORT_RING).joinToString(". ")
+        changeHistory { it.setNote(call.id, note) }
+        notify(call.caller, call.verdict.copy(note = note), call.failedVerification)
     }
 
     private fun isEmergency(phone: TelephonyManager, raw: String, home: String?) = try {
@@ -99,9 +130,12 @@ class CallsImpl : Calls {
         home != null && ShortNumberInfo.getInstance().isEmergencyNumber(raw, home)
     }
 
-    internal suspend fun record(caller: Caller, verdict: Verdict) {
+    internal suspend fun record(caller: Caller, verdict: Verdict, failedVerification: Boolean) {
         val time = System.currentTimeMillis()
-        changeHistory { it.add(time, caller.e164 ?: caller.display, caller.country, caller.place, verdict) }
+        changeHistory {
+            val id = it.add(time, caller.e164 ?: caller.display, caller.country, caller.place, verdict)
+            lastCall = LastCall(id, time, caller, verdict, failedVerification)
+        }
     }
 
     private suspend fun changeHistory(change: (CallHistory) -> Unit) = withContext(Dispatchers.IO) {

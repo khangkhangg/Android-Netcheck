@@ -7,15 +7,15 @@ The app downloads each list straight to the phone. It sends only a normal web re
 | [DB-IP country Lite](https://db-ip.com/db/download/ip-to-country-lite) | Country of a server | 711,243 ranges | CC BY 4.0 | [IP Geolocation by DB-IP](https://db-ip.com) |
 | [DB-IP ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite) | Owner of a network | 489,858 ranges | CC BY 4.0 | [IP Geolocation by DB-IP](https://db-ip.com) |
 | [FCC consumer complaints](https://opendata.fcc.gov/d/vakf-fz8e) | Spam numbers | About 1,300 numbers | US government work | Federal Communications Commission |
-| [HaGeZi pro](https://github.com/hagezi/dns-blocklists) | Ad and tracker servers | 239,274 domains | GPL-3.0 | HaGeZi |
+| [HaGeZi pro](https://gitlab.com/hagezi/mirror) | Ad and tracker servers | 239,274 domains | GPL-3.0 | HaGeZi |
 | [hostsVN](https://github.com/bigdargon/hostsVN) | Ad servers in Vietnam | 1,757 domains | MIT | BigDargon |
 | [AdGuard companies](https://github.com/AdguardTeam/companiesdb) | Company names of trackers | 5,126 domains | CC BY-SA 4.0 | AdGuard and WhoTracks.Me |
 | [IzzyOnDroid libraries](https://gitlab.com/IzzyOnDroid/repo/-/tree/master/lib) | Trackers inside apps | 214 libraries | GPL-2.0 or later | IzzyOnDroid |
 | [Echap stalkerware indicators](https://github.com/AssoEchap/stalkerware-indicators) | Spyware apps, files and servers | 5,928 indicators | CC BY 4.0 | Echap |
 | [MVT indicators](https://github.com/mvt-project/mvt-indicators) | Government spyware | 5,339 indicators | MIT, [Amnesty files](https://github.com/AmnestyTech/investigations) CC BY 2.0 | MVT project and Amnesty International |
-| [HaGeZi threat feed, medium](https://github.com/hagezi/dns-blocklists) | Suspicious servers | 260,010 domains | GPL-3.0 | HaGeZi |
+| [HaGeZi threat feed, medium](https://gitlab.com/hagezi/mirror) | Suspicious servers | 260,010 domains | GPL-3.0 | HaGeZi |
 | [hostsVN threat](https://github.com/bigdargon/hostsVN) | Scam and malware sites in Vietnam, exact names only | 4,979 domains | MIT | BigDargon |
-| [HaGeZi threat addresses](https://github.com/hagezi/dns-blocklists) | Dangerous addresses, only asks | 38,723 addresses | GPL-3.0 | HaGeZi |
+| [HaGeZi threat addresses](https://gitlab.com/hagezi/mirror) | Dangerous addresses, only asks | 38,723 addresses | GPL-3.0 | HaGeZi |
 | [Spamhaus DROP](https://www.spamhaus.org/drop/terms/) | Networks run by criminals | 1,769 ranges | Free with credit | (c) The Spamhaus Project |
 | [FTC complaints mirror](https://github.com/usacallerlookup/ftc-robocall-dataset) | US spam numbers with 3 or more complaints | About 5,000 numbers | CC0 | usacallerlookup, FTC |
 | [Bundesnetzagentur measures](https://www.bundesnetzagentur.de/DE/Vportal/TK/Aerger/Aktuelles/Ma%C3%9Fnahmen/start_RM.html) | German numbers, last 6 months, warning only | About 1,200 numbers | CC BY-ND 4.0 | Bundesnetzagentur |
@@ -33,7 +33,9 @@ The app downloads each list straight to the phone. It sends only a normal web re
 | [Volexity](https://github.com/volexity/threat-intel) | EvilBamboo spyware | 212 files | BSD-2-Clause | Volexity |
 | [Cisco Talos](https://github.com/Cisco-Talos/IOCs) | Arid Viper spyware | 15 files | CC0 | Cisco Talos |
 
-Sales calls: `+34400` in Spain (BOE-A-2026-8409) and `+421888` in Slovakia (286/2022) are reserved by law. French automated call ranges (Arcep 25-2215) are only labelled.
+Sales calls: `+34400` in Spain (BOE-A-2026-8409) and `+421888` in Slovakia (286/2022) are reserved by law. French automated call ranges (Arcep 25-2215), overseas ones included, are only labelled.
+
+The FCC site refuses phones in some countries, such as Vietnam. `.github/workflows/fcc.yml` copies the counts to the branch `data` once a day, and the app reads that copy first.
 
 Spamhaus data is downloaded on the phone only, at most once a day unless the user taps update. No copy ships with the app.
 

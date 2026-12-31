@@ -33,8 +33,8 @@ android {
         applicationId = "org.netcheck.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.7"
+        versionCode = 20
+        versionName = "2.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     buildFeatures { compose = true }

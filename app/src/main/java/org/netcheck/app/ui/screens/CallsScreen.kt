@@ -204,7 +204,8 @@ private fun CallLine(
         callChannels(phone?.simCountryIso, phone?.networkCountryIso, call.country)
     }
     var reporting by rememberSaveable { mutableStateOf(false) }
-    if (reporting) CallReportDialog(call, channels) { reporting = false }
+    val block: () -> Unit = { scope.launch { Graph.calls.blockNumber(call.number) } }
+    if (reporting) CallReportDialog(call, channels, block.takeIf { rule == null }) { reporting = false }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
         if (times > 1) Text(
             "Called $times times in the last ${if (days == 1) "day" else "$days days"}",
@@ -223,7 +224,7 @@ private fun CallLine(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (rule != null) NetButton("Unblock number") { scope.launch { Graph.store.deleteRule(rule.id) } }
-            else NetButton("Block number", kind = Btn.DANGER) { scope.launch { Graph.calls.blockNumber(call.number) } }
+            else NetButton("Block number", kind = Btn.DANGER, onClick = block)
             if (!notSpam && (spam != null || call.action == CallAction.SPAM)) {
                 NetButton("Not spam") { scope.launch { Graph.calls.markNotSpam(call.number) } }
             }

@@ -1,0 +1,43 @@
+name: FCC spam numbers
+
+# Phones in some countries cannot open the FCC site, so this job copies the public complaint counts
+# to the branch "data" every day. Sources.kt reads them from there.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download
+        run: |
+          curl -fsS --retry 3 --max-time 120 -G https://opendata.fcc.gov/resource/vakf-fz8e.json -o all.json \
+            --data-urlencode '$select=caller_id_number,count(*) as n,max(issue_date) as last' \
+            --data-urlencode "\$where=issue_date > '$(date -u -d '2 years ago' +%F)' and issue_date <= '$(date -u +%F)' and caller_id_number is not null" \
+            --data-urlencode '$group=caller_id_number' \
+            --data-urlencode '$having=count(*) >= 3' \
+            --data-urlencode '$order=n DESC' \
+            --data-urlencode '$limit=50000'
+          jq -c 'if length >= 100 then . else error("too few rows") end' all.json > fcc.json
+          jq length fcc.json
+      - name: Publish
+        run: |
+          git init -q -b data out
+          mv fcc.json out/
+          cd out
+          git add fcc.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm 'Update FCC spam numbers'
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" data
+      # GitHub stops timed jobs after 60 days without other activity, and this resets the count.
+      - name: Keep the timer on
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/fcc.yml/enable"

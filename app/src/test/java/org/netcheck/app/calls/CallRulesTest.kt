@@ -70,6 +70,23 @@ class CallRulesTest {
         assertEquals("KP", parseCaller(example("KP"), "US").country)
     }
 
+    @Test fun warningsNeverBlock() {
+        fun note(raw: String, recent: Int = 0) =
+            decide(parseCaller(raw, "VN"), Prefs(), emptyList(), null, "VN", false, recent).let {
+                assertEquals(ALLOWED, it.action)
+                it.note
+            }
+        assertNull(note("+84912345678"))
+        assertNull(note("156"))
+        assertNull(note("19001234"))
+        assertNull(note("+84912345678", recent = 1))
+        assertEquals("3 calls in the last hour", note("+84912345678", recent = 2))
+        val faked = "No real number has this length, so it is probably faked"
+        assertEquals(faked, note("+8491234567890"))
+        assertEquals(faked, note("+120255501"))
+        assertEquals("Number for automated calls", note("+590598712345"))
+    }
+
     @Test fun localAndUnreadableNumbers() {
         assertEquals(us, parseCaller("(202) 555-0143", "US").e164)
         assertNull(parseCaller("(202) 555-0143", null).e164)

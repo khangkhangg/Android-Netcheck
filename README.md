@@ -32,13 +32,15 @@ Blocking works only while Netcheck is watching. It starts again by itself after 
 
 ### VPN
 
-Netcheck can send your apps through your own WireGuard VPN and check their traffic at the same time. Add a setup in Settings, VPN from a file, a QR code or copied text. This works with the WireGuard server of a GL.iNet router, also with obfuscation, and with VPN services that offer a WireGuard file. OpenVPN is not supported. See [docs/VPN.md](docs/VPN.md).
+Netcheck can send your apps through your own WireGuard or OpenVPN server and check their traffic at the same time. Add a setup in Settings, VPN from a file, a QR code or copied text. This works with the WireGuard server of a GL.iNet router, also with obfuscation, and with VPN services that offer a WireGuard file. OpenVPN needs an `.ovpn` file that has everything in one file. See [docs/VPN.md](docs/VPN.md).
+
+You can sign in to AirVPN, AzireVPN and Private Internet Access in Netcheck and choose a city. IVPN and Mullvad work the same way but are experimental, because these companies do not officially support it. For Surfshark, Proton VPN, NordVPN and Windscribe, Netcheck shows the steps to get a setup file. Netcheck is not made or supported by any of these companies.
 
 While the VPN is on, the Status screen shows the location and provider that websites see. The page of the VPN compares it with your location without the VPN, so you can tell if it works.
 
 ### Hotspot
 
-Android sends hotspot traffic around every VPN app. Turn on the proxy in Settings, Hotspot, then enter its server and port in the Wi-Fi settings of each device. Netcheck then blocks ads and dangerous servers for these devices, counts their data and sends it through your WireGuard VPN, if that VPN carries all internet traffic.
+Android sends hotspot traffic around every VPN app. Turn on the proxy in Settings, Hotspot, then enter its server and port in the Wi-Fi settings of each device. Netcheck then blocks ads and dangerous servers for these devices, counts their data and sends it through your VPN, if that VPN carries all internet traffic.
 
 - Apps that ignore the proxy settings go around it, with your normal location. Games, calls and other UDP traffic do too.
 - Only devices on the hotspot can use the proxy. They cannot reach this phone or private networks through it.
@@ -65,6 +67,7 @@ Netcheck can connect to your Tailscale network, so you can reach your own device
 
 - Shows the country of a caller, and the region when the number reveals it.
 - Warns about numbers on public spam lists.
+- Warns about numbers of an impossible length, 3 calls from one number in an hour, and one short ring from abroad.
 - Blocks numbers, countries, calls from abroad and known spam numbers. Lists that are less certain only warn.
 - Imports numbers to block from a text or CSV file, up to 5,000 at a time.
 
@@ -79,7 +82,8 @@ Android asks you to make Netcheck your caller ID and spam app before it can chec
 
 Netcheck prepares a report, and you send it yourself.
 
-- Spam calls can go to 156 in Vietnam by text message, or to the US form at donotcall.gov.
+- Spam calls can go to 156 in Vietnam, 33700 in France or 7726 in the UK by text message.
+- For Germany, Spain and the US, Netcheck copies the details and opens the official page. You can block the number in the same place.
 - Suspicious apps can go to Google's malware form, or to a public stalkerware list on GitHub.
 
 ## What it cannot do
@@ -92,6 +96,7 @@ Netcheck prepares a report, and you send it yourself.
 - A clean scan does not prove that your phone is safe. New or custom spyware may not be on any public list. The risk score can also flag a safe app, because backup and remote control apps behave in similar ways.
 - Ads that come from the same server as the content still show, such as in YouTube, and websites can show an empty box where an ad was. Blocking ads can also break some apps.
 - Spam lists cover only the US, Germany, Turkey and Chile. There is none for Vietnam, because no open list was found.
+- The short ring warning needs Android 11 or later.
 - Callers can fake the number you see. Netcheck cannot check calls that hide their number.
 
 ## Privacy
@@ -100,7 +105,7 @@ Netcheck has no server of its own, no account, no ads and no analytics. Connecti
 
 These are the times when Netcheck itself uses the internet or passes data on:
 
-- **List updates.** The phone downloads the lists straight from their public sources, once a day or once a week. Those sites get your IP address, as with any download, and the name "Netcheck" with its version. They get nothing about your apps, traffic or calls.
+- **List updates.** The phone downloads the lists straight from their public sources, once a day or once a week. The FCC list comes from a daily copy in this repository, because the FCC site refuses some countries. Those sites get your IP address, as with any download, and the name "Netcheck" with its version. They get nothing about your apps, traffic or calls.
 - **DNS lookups.** DNS turns a name such as example.com into an address. Your apps' lookups go to the DNS servers of your network, as they would without Netcheck. If the network gives none that Netcheck can use, they go to Quad9, a public DNS service at `9.9.9.9`.
 - **Tailscale.** While it is on, Tailscale's servers get your account, the device name, system version, public keys and network addresses. While it is off, nothing contacts Tailscale.
 - **Your own VPN.** While it is on, the VPN server gets the traffic of your apps.
@@ -161,7 +166,7 @@ Run the tests with `./gradlew testDebugUnitTest`.
 
 ### Add the VPN library
 
-The library for WireGuard and Tailscale is on the [builds branch](https://github.com/khangkhangg/Android-Netcheck/tree/builds) because of its size. Copy its `jniLibs` folder to `app/src/main/`, or build the library yourself with [docs/TAILSCALE.md](docs/TAILSCALE.md). Without it the app still works, but the VPN switches show an error.
+The libraries for WireGuard, Tailscale and OpenVPN are on the [builds branch](https://github.com/khangkhangg/Android-Netcheck/tree/builds) because of its size. Copy its `jniLibs` folder to `app/src/main/`, or build them yourself with [docs/TAILSCALE.md](docs/TAILSCALE.md) and `ovpn/build.sh`. Without it the app still works, but the VPN switches show an error.
 
 ### Sign a release with your own key
 
@@ -190,6 +195,7 @@ Netcheck is under the [GNU General Public License v3](LICENSE).
 - The traffic engine comes from [NetGuard](https://github.com/M66B/NetGuard) by Marcel Bokhorst, GPLv3, changed for Netcheck in December 2026. The changes are marked "Netcheck" in the code.
 - Tailscale support uses open source code by [Tailscale Inc and contributors](https://github.com/tailscale/tailscale), BSD-3-Clause.
 - WireGuard support uses [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go), MIT.
+- OpenVPN support uses [OpenVPN 3](https://github.com/OpenVPN/openvpn3), MPL-2.0, with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), Apache-2.0.
 - QR codes are read with [ZXing](https://github.com/zxing/zxing), Apache-2.0.
 - The IPv6 header check follows [TrackerControl](https://github.com/TrackerControl/tracker-control-android).
 - Phone number data comes from Google's [libphonenumber](https://github.com/google/libphonenumber).

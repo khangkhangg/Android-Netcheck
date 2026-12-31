@@ -31,25 +31,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.netcheck.app.calls.CallChannel
 import org.netcheck.app.calls.doNotCallDetails
+import org.netcheck.app.calls.euFormDetails
 import org.netcheck.app.calls.smsTo156
+import org.netcheck.app.calls.smsTo33700
+import org.netcheck.app.calls.smsTo7726
 import org.netcheck.app.core.AppInfo
 import org.netcheck.app.core.CallRecord
 import org.netcheck.app.scan.AppReport
 import org.netcheck.app.scan.loadAppReport
+import org.netcheck.app.ui.Btn
 import org.netcheck.app.ui.Chips
 import org.netcheck.app.ui.NetButton
 import org.netcheck.app.ui.theme.Net
 
 private const val DO_NOT_CALL = "https://www.donotcall.gov/report.html"
+private const val FORM_DE = "https://www.bundesnetzagentur.de/telefonwerbung-beschwerde.html"
+private const val FORM_ES = "https://www.aepd.es/areas-de-actuacion/publicidad-no-deseada"
 private const val GOOGLE_FORM =
     "https://docs.google.com/forms/d/e/1FAIpQLSermKk5xp5gBQf8p90439bQo1GUxsAkiyYPQll6xBPNh0eULw/viewform"
 
+/** [onBlock] is null when the number is already blocked. */
 @Composable
-internal fun CallReportDialog(call: CallRecord, channels: List<CallChannel>, onClose: () -> Unit) {
+internal fun CallReportDialog(
+    call: CallRecord, channels: List<CallChannel>, onBlock: (() -> Unit)?, onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val time = Instant.ofEpochMilli(call.time).atZone(ZoneId.systemDefault())
     var fraud by rememberSaveable { mutableStateOf(false) }
     ReportDialog("Report this number", onClose) {
+        Heading("Block on this phone")
+        if (onBlock == null) Note("Netcheck already blocks this number.")
+        else {
+            Note("A report does not block the number. This does, while call blocking is on.")
+            NetButton("Block number", kind = Btn.DANGER, onClick = onBlock)
+        }
         if (CallChannel.SMS_156 in channels) {
             val text = smsTo156(call.number, fraud, time)
             Heading("Text message to 156")
@@ -64,17 +79,57 @@ internal fun CallReportDialog(call: CallRecord, channels: List<CallChannel>, onC
                 open(context, Intent(Intent.ACTION_SENDTO, "smsto:156".toUri()).putExtra("sms_body", text))
             }
         }
+        if (CallChannel.SMS_33700 in channels) SmsReport(
+            "33700", "33700 is the French service for unwanted calls and texts. Some phone companies may charge for this text.",
+            smsTo33700(call.number),
+        )
+        if (CallChannel.SMS_7726 in channels) SmsReport(
+            "7726", "7726 passes scam calls to your UK phone company. Some companies then ask for the number again.",
+            smsTo7726(call.number),
+        )
+        if (CallChannel.FORM_DE in channels) FormReport(
+            "German government form",
+            "The Bundesnetzagentur takes complaints about sales calls you did not agree to. It asks for your name.",
+            euFormDetails(call.number, 49, time), FORM_DE,
+        )
+        if (CallChannel.FORM_ES in channels) FormReport(
+            "Spanish data protection agency",
+            "The AEPD takes complaints about sales calls that go on after you told the company to stop. " +
+                "Its page explains the steps and links to the form.",
+            euFormDetails(call.number, 34, time), FORM_ES,
+        )
         if (CallChannel.DO_NOT_CALL in channels) {
-            val text = doNotCallDetails(call.number, time)
-            Heading("US government form")
-            Note("The form at donotcall.gov is for people with a US phone number, and it asks for that number.")
-            Text(text, color = Net.c.text, style = Net.body)
-            Note("Netcheck copies these details, so you can paste them into the form.")
-            NetButton("Copy and open") {
-                copy(context, text)
-                open(context, Intent(Intent.ACTION_VIEW, DO_NOT_CALL.toUri()))
-            }
+            FormReport(
+                "US government form",
+                "The form at donotcall.gov is for people with a US phone number, and it asks for that number.",
+                doNotCallDetails(call.number, time), DO_NOT_CALL,
+            )
         }
+    }
+}
+
+@Composable
+private fun SmsReport(to: String, about: String, text: String) {
+    val context = LocalContext.current
+    Heading("Text message to $to")
+    Note(about)
+    Text(text, color = Net.c.text, style = Net.body)
+    Note("Your SMS app opens with this text, and it goes out only when you press Send.")
+    NetButton("Open SMS app") {
+        open(context, Intent(Intent.ACTION_SENDTO, "smsto:$to".toUri()).putExtra("sms_body", text))
+    }
+}
+
+@Composable
+private fun FormReport(title: String, about: String, text: String, url: String) {
+    val context = LocalContext.current
+    Heading(title)
+    Note(about)
+    Text(text, color = Net.c.text, style = Net.body)
+    Note("Netcheck copies these details, so you can paste them into the form.")
+    NetButton("Copy and open") {
+        copy(context, text)
+        open(context, Intent(Intent.ACTION_VIEW, url.toUri()))
     }
 }
 

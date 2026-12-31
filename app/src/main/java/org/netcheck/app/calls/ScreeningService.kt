@@ -39,7 +39,7 @@ class ScreeningService : CallScreeningService() {
                 val failedVerification = Build.VERSION.SDK_INT >= 30 &&
                     details.callerNumberVerificationStatus == Connection.VERIFICATION_STATUS_FAILED
                 if (result.action != CallAction.BLOCKED) calls.notify(caller, result, failedVerification)
-                calls.record(caller, result)
+                calls.record(caller, result, failedVerification)
             } catch (e: Exception) {
                 Log.w("ScreeningService", "Call check failed", e)
             } finally {

@@ -14,7 +14,7 @@ internal class CallHistory(context: Context) : SQLiteOpenHelper(context, "calls.
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    fun add(time: Long, number: String, country: String, place: String, verdict: Verdict) {
+    fun add(time: Long, number: String, country: String, place: String, verdict: Verdict): Long =
         writableDatabase.insertOrThrow("calls", null, ContentValues().apply {
             put("time", time)
             put("number", number)
@@ -23,6 +23,9 @@ internal class CallHistory(context: Context) : SQLiteOpenHelper(context, "calls.
             put("action", verdict.action.name)
             put("note", verdict.note)
         })
+
+    fun setNote(id: Long, note: String) {
+        writableDatabase.update("calls", ContentValues().apply { put("note", note) }, "id = ?", arrayOf(id.toString()))
     }
 
     fun prune(before: Long) {
