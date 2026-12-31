@@ -18,6 +18,7 @@ object Route {
     const val SETTINGS = "settings"
     const val LISTS = "lists"
     const val VPN = "vpn"
+    const val VPN_SERVICE = "vpnservice" // vpnservice/{id}
     const val TAILSCALE = "tailscale"
     const val HOTSPOT = "hotspot"
     const val CONNECTION = "connection" // connection/{id}

@@ -210,6 +210,7 @@ fun SettingsScreen(nav: NavController, onMenu: () -> Unit) {
                 Line("Website", sub = "www.vietnamcos.com", onClick = { openLink("https://www.vietnamcos.com") })
                 Line("Based on NetGuard", sub = "By Marcel Bokhorst, under the GPLv3 license")
                 Line("Uses open source code from Tailscale", sub = "By Tailscale Inc and contributors, under the BSD-3-Clause license")
+                Line("Uses OpenVPN 3", sub = "By OpenVPN Inc and contributors, under the MPL 2.0 license")
                 Line("Uses open source code from AmneziaWG", sub = "WireGuard connections, under the MIT license")
                 Line("IP geolocation by DB-IP", sub = "https://db-ip.com", divider = false, onClick = { openLink("https://db-ip.com") })
             }

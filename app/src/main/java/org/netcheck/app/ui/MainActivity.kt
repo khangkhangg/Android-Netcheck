@@ -86,6 +86,7 @@ import org.netcheck.app.ui.screens.ScanScreen
 import org.netcheck.app.ui.screens.SettingsScreen
 import org.netcheck.app.ui.screens.TailscaleScreen
 import org.netcheck.app.ui.screens.VpnScreen
+import org.netcheck.app.ui.screens.VpnServiceScreen
 import org.netcheck.app.ui.screens.WatchScreen
 import org.netcheck.app.ui.screens.WatchedScreen
 import org.netcheck.app.ui.screens.counted
@@ -215,6 +216,7 @@ private fun Screens(nav: NavHostController, onMenu: () -> Unit, onTab: (Int) -> 
         composable(Route.SETTINGS) { SettingsScreen(nav, onMenu) }
         composable(Route.LISTS) { ListsScreen(nav, onMenu) }
         composable(Route.VPN) { VpnScreen(nav) }
+        composable("${Route.VPN_SERVICE}/{id}") { VpnServiceScreen(nav, it.arguments!!.getString("id")!!) }
         composable(Route.TAILSCALE) { TailscaleScreen(nav) }
         composable(Route.HOTSPOT) { HotspotScreen(nav) }
     }

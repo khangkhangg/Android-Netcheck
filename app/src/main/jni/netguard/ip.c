@@ -361,6 +361,9 @@ void handle_ip(const struct arguments *args,
     } else {
         if (protocol == IPPROTO_UDP)
             block_udp(args, pkt, length, payload, uid);
+        // Netcheck: Android waits 15 seconds for encrypted DNS that does not answer
+        else if (protocol == IPPROTO_TCP && syn && dport == 853)
+            refuse_tcp(args, pkt, payload, 0);
 
         log_android(ANDROID_LOG_WARN, "Address v%d p%d %s/%u syn %d not allowed",
                     version, protocol, dest, dport, syn);

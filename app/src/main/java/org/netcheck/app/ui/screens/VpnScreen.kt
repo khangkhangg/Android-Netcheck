@@ -15,16 +15,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,8 +57,14 @@ import org.netcheck.app.ui.SwitchLine
 import org.netcheck.app.ui.TopBar
 import org.netcheck.app.ui.theme.Net
 import org.netcheck.app.vpn.BadSetup
+import org.netcheck.app.vpn.NeedsLogin
+import org.netcheck.app.vpn.NoPrivateKey
+import org.netcheck.app.vpn.OvpnConfig
+import org.netcheck.app.vpn.SERVICES
+import org.netcheck.app.vpn.SignInService
 import org.netcheck.app.vpn.Vpn
 import org.netcheck.app.vpn.VpnState
+import org.netcheck.app.vpn.WgConfig
 import org.netcheck.app.vpn.readQrCode
 
 @Composable
@@ -68,30 +79,11 @@ fun VpnScreen(nav: NavController) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Vpn.refresh(context) } }
 
-    fun add(name: String, read: () -> String) {
-        scope.launch {
-            val message = withContext(Dispatchers.IO) {
-                try {
-                    open = Vpn.add(context, name, read())
-                    null
-                } catch (e: BadSetup) {
-                    e.message
-                } catch (_: IOException) {
-                    "The file could not be read."
-                } catch (_: SecurityException) {
-                    "Android does not let Netcheck read this file."
-                }
-            }
-            if (message != null) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        }
-    }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) add(fileName(context, uri)) { setupText(context, uri) }
-    }
+    val adder = rememberVpnAdder { open = it }
     val photo = File(context.cacheDir, "export/qr.jpg")
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         // The picture shows the key, so it goes away in every case.
-        if (taken) add("") { try { setupText(context, Uri.fromFile(photo)) } finally { photo.delete() } } else photo.delete()
+        if (taken) adder.add("") { try { setupText(context, Uri.fromFile(photo)) } finally { photo.delete() } } else photo.delete()
     }
 
     deleting?.let { name ->
@@ -131,8 +123,18 @@ fun VpnScreen(nav: NavController) {
             }
             item {
                 MoreLine("Tailscale", if (prefs.tailscale) "On" else "Off") { nav.navigate(Route.TAILSCALE) }
-                Section("Add a WireGuard VPN")
-                Line("Choose a file", sub = "A .conf file, or a picture of a QR code", onClick = { pickFile.launch(arrayOf("*/*")) })
+                Section("VPN services")
+            }
+            items(SERVICES, key = { it.id }) { service ->
+                Line(
+                    service.title, sub = if (service is SignInService) "Sign in here" else "Add its setup file",
+                    onClick = { nav.navigate("${Route.VPN_SERVICE}/${service.id}") },
+                    right = { Icon(Icons.Chevron, null, tint = Net.c.mute) },
+                )
+            }
+            item {
+                Section("Add a WireGuard or OpenVPN setup")
+                Line("Choose a file", sub = "A .conf or .ovpn file, or a picture of a QR code", onClick = adder.pickFile)
                 Line("Take a photo of a QR code", onClick = {
                     photo.parentFile?.mkdirs()
                     try {
@@ -144,7 +146,7 @@ fun VpnScreen(nav: NavController) {
                 Line("Paste a copied setup", onClick = {
                     val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
                     val text = clip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                    add("") { text }
+                    adder.add("") { text }
                 })
                 Section("GL.iNet router")
                 Hint(
@@ -160,13 +162,113 @@ fun VpnScreen(nav: NavController) {
     }
 }
 
+internal class VpnAdder(val add: (String, () -> String) -> Unit, val pickFile: () -> Unit)
+
+/** Adds a setup, and asks for a key or sign-in that the file does not have. [onAdded] gets its name. */
+@Composable
+internal fun rememberVpnAdder(onAdded: (String) -> Unit): VpnAdder {
+    val context = LocalContext.current
+    val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
+    var keyless by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var login by remember { mutableStateOf<Triple<String, String, NeedsLogin>?>(null) }
+    fun add(name: String, read: () -> String) {
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                var text = ""
+                try {
+                    text = read()
+                    val added = Vpn.add(context, name, text)
+                    withContext(Dispatchers.Main) { onAdded(added) }
+                    null
+                } catch (_: NoPrivateKey) {
+                    keyless = name to text
+                    null
+                } catch (e: NeedsLogin) {
+                    login = Triple(name, text, e)
+                    null
+                } catch (e: BadSetup) {
+                    e.message
+                } catch (_: IOException) {
+                    "The file could not be read."
+                } catch (_: SecurityException) {
+                    "Android does not let Netcheck read this file."
+                }
+            }
+            if (message != null) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) add(fileName(context, uri)) { setupText(context, uri) }
+    }
+    keyless?.let { (name, text) ->
+        var key by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { keyless = null },
+            confirmButton = {
+                NetButton("Add", kind = Btn.PRIMARY, enabled = key.isNotBlank()) {
+                    keyless = null
+                    add(name) { WgConfig.withKey(text, key) }
+                }
+            },
+            dismissButton = { NetButton("Cancel") { keyless = null } },
+            title = { Text("Private key is missing", style = Net.title) },
+            text = {
+                Column {
+                    Text("Paste the private key that the VPN service showed when you created it.", style = Net.body)
+                    PasswordField("Private key", key) { key = it }
+                }
+            },
+        )
+    }
+    login?.let { (name, text, needs) ->
+        LoginDialog(needs.user, needs.key, onCancel = { login = null }) { user, password, key ->
+            login = null
+            add(name) { OvpnConfig.withLogin(text, user, password, key) }
+        }
+    }
+    return VpnAdder(::add) { pickFile.launch(arrayOf("*/*")) }
+}
+
+/** Asks for the sign-in of an OpenVPN setup. */
+@Composable
+internal fun LoginDialog(asksUser: Boolean, asksKey: Boolean, onCancel: () -> Unit, onDone: (String, String, String) -> Unit) {
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        confirmButton = {
+            val filled = (!asksUser || user.isNotBlank() && password.isNotEmpty()) && (!asksKey || key.isNotEmpty())
+            NetButton("Save", kind = Btn.PRIMARY, enabled = filled) { onDone(user.trim(), password, key) }
+        },
+        dismissButton = { NetButton("Cancel", onClick = onCancel) },
+        title = { Text("Sign in to this VPN", style = Net.title) },
+        text = {
+            Column {
+                Text("Netcheck keeps this on the phone to connect again.", style = Net.body)
+                if (asksUser) {
+                    UserField("Username", user) { user = it }
+                    PasswordField("Password", password) { password = it }
+                }
+                if (asksKey) PasswordField("Password of the key", key) { key = it }
+            }
+        },
+    )
+}
+
+@Composable
+internal fun UserField(label: String, value: String, onChange: (String) -> Unit) = OutlinedTextField(
+    value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+)
+
 internal fun vpnState(on: Boolean, running: Boolean, state: VpnState?): String = when {
     !on -> "Off"
     !running -> "Start Netcheck on the Status screen to connect"
     else -> when (state) {
         VpnState.CONNECTED -> "Connected"
         VpnState.NO_ANSWER -> "The server does not answer"
-        VpnState.FAILED -> "This setup does not work"
+        VpnState.FAILED -> Vpn.problem ?: "This setup does not work"
         VpnState.CONNECTING, null -> "Connecting"
     }
 }
@@ -191,8 +293,8 @@ private fun setupText(context: Context, uri: Uri): String {
         }
         out.toByteArray()
     } ?: throw IOException()
-    return readQrCode(bytes) ?: if (bytes.size > 65536) throw BadSetup("This is not a WireGuard setup.") else bytes.decodeToString()
+    return readQrCode(bytes) ?: if (bytes.size > 65536) throw BadSetup("This is not a VPN setup.") else bytes.decodeToString()
 }
 
 @Composable
-private fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 8.dp), Net.c.mute, style = Net.small)
+internal fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 8.dp), Net.c.mute, style = Net.small)

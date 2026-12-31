@@ -45,7 +45,7 @@ import org.netcheck.app.tailscale.Tailscale
 import org.netcheck.app.tailscale.isTailscaleAddress
 import org.netcheck.app.tailscale.isTailscaleName
 import org.netcheck.app.vpn.Vpn
-import org.netcheck.app.vpn.WgConfig
+import org.netcheck.app.vpn.Setup
 
 /**
  * The VPN that carries traffic to the C engine. Modeled on NetGuard's ServiceSinkhole, GPLv3.
@@ -79,7 +79,7 @@ class ServiceSinkhole : VpnService() {
     @Volatile private var dnsServers = emptySet<String>()
     /** Where Tailscale or the user's VPN takes traffic. Null while neither is ready. */
     @Volatile private var tunnel: Link? = null
-    @Volatile private var setup: WgConfig? = null
+    @Volatile private var setup: Setup? = null
 
     /** The only app in the VPN, which then owns all traffic that Android does not name. */
     @Volatile private var onlyUid = Process.INVALID_UID
@@ -96,10 +96,11 @@ class ServiceSinkhole : VpnService() {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(changed: Network, new: LinkProperties) {
             val reconnect = changed != network || dnsOf(new) != dnsServers
+            val moved = network != null && changed != network
             network = changed
             properties = new
             Tailscale.network(new.interfaceName)
-            Vpn.network()
+            Vpn.network(moved)
             if (vpn != null && reconnect) connect()
         }
     }

@@ -4,7 +4,10 @@ import java.net.InetAddress
 import java.util.Base64
 
 /** [message] is shown to the user. */
-class BadSetup(message: String) : Exception(message)
+open class BadSetup(message: String) : Exception(message)
+
+/** VPN companies leave the key out when the user made it somewhere else. */
+class NoPrivateKey : BadSetup("The setup has no private key.")
 
 class Cidr(address: InetAddress, val prefix: Int) {
     private val bytes = address.address.also { b ->
@@ -17,6 +20,44 @@ class Cidr(address: InetAddress, val prefix: Int) {
         ip.address.size == bytes.size && Cidr(ip, prefix).bytes.contentEquals(bytes)
 
     override fun toString() = "${network.hostAddress}/$prefix"
+
+    companion object {
+        /** The address before the slash, and the size of the network. */
+        fun parse(text: String): Pair<InetAddress, Int> {
+            val ip = numeric(text.substringBefore('/')) ?: throw BadSetup("\"$text\" is not a network address.")
+            val most = ip.address.size * 8
+            val prefix = if ('/' in text) text.substringAfter('/').toIntOrNull() else most
+            if (prefix == null || prefix !in 0..most) throw BadSetup("\"$text\" is not a network address.")
+            return ip to prefix
+        }
+    }
+}
+
+/** Never asks a DNS server, unlike getByName with a name. */
+private fun numeric(text: String): InetAddress? {
+    val v4 = text.split('.').let { it.size == 4 && it.all { n -> n.length in 1..3 && n.toIntOrNull() in 0..255 } }
+    val v6 = ':' in text && text.all { it in "0123456789abcdefABCDEF:." }
+    return if (v4 || v6) try { InetAddress.getByName(text) } catch (_: Exception) { null } else null
+}
+
+/** What the rest of Netcheck needs to know about a VPN. */
+abstract class Setup {
+    abstract val addresses: List<InetAddress>
+    abstract val dns: List<String>
+    abstract val allowed: List<Cidr>
+    /** Where the VPN server is, for a name when the user gave none. */
+    abstract val server: String
+    /** Whether internet traffic goes through the VPN, and not only the traffic of a home network. */
+    val wholeInternet get() = listOf("1.1.1.1", "9.9.9.9", "200.0.0.1").all(::carries)
+    val v6 get() = addresses.any { it.address.size == 16 } && carries("2001:4860:4860::8888")
+
+    fun carries(ip: String): Boolean = InetAddress.getByName(ip).let { address -> allowed.any { address in it } }
+
+    companion object {
+        /** Throws [BadSetup]. The server of an OpenVPN setup sends details, which are kept in [file]. */
+        fun parse(text: String, file: java.io.File? = null): Setup =
+            if (OvpnConfig.isOvpn(text)) OvpnConfig.parse(text, file) else WgConfig.parse(text)
+    }
 }
 
 private class Peer(val lines: String, val key: String, val endpoint: Pair<String, Int>?)
@@ -26,16 +67,10 @@ private class Peer(val lines: String, val key: String, val endpoint: Pair<String
  * It holds the private key, so [settings] must not be logged.
  */
 class WgConfig private constructor(
-    val addresses: List<InetAddress>, val dns: List<String>, val mtu: Int, val allowed: List<Cidr>,
+    override val addresses: List<InetAddress>, override val dns: List<String>, val mtu: Int, override val allowed: List<Cidr>,
     private val device: String, private val peers: List<Peer>,
-) {
-    /** Whether internet traffic goes through the VPN, and not only the traffic of a home network. */
-    val wholeInternet = listOf("1.1.1.1", "9.9.9.9", "200.0.0.1").all(::carries)
-    val v6 = addresses.any { it.address.size == 16 } && carries("2001:4860:4860::8888")
-    /** Where the VPN server is, for a name when the user gave none. */
-    val server = peers.firstNotNullOf { it.endpoint }.first
-
-    fun carries(ip: String): Boolean = InetAddress.getByName(ip).let { address -> allowed.any { address in it } }
+) : Setup() {
+    override val server = peers.firstNotNullOf { it.endpoint }.first
 
     /** [resolve] turns a server name into an address, or null without internet. */
     fun settings(resolve: (String) -> String?): String =
@@ -53,6 +88,11 @@ class WgConfig private constructor(
     }
 
     companion object {
+        /** The setup in [text] with the private key that the user typed. */
+        fun withKey(text: String, key: String): String = text.lines()
+            .filterNot { it.substringBefore('=').trim().equals("PrivateKey", true) }
+            .joinToString("\n") { if (it.trim().equals("[Interface]", true)) "$it\nPrivateKey = ${key.trim()}" else it }
+
         fun parse(text: String): WgConfig {
             var interfaceKeys: Map<String, List<String>>? = null
             val peerKeys = ArrayList<Map<String, List<String>>>()
@@ -72,9 +112,11 @@ class WgConfig private constructor(
             val own = interfaceKeys
             if (own == null || peerKeys.isEmpty()) throw BadSetup("This is not a WireGuard setup.")
 
-            val addresses = own.list("address").map { cidrParts(it).first }
+            val addresses = own.list("address").map { Cidr.parse(it).first }
             if (addresses.isEmpty()) throw BadSetup("The setup has no Address line.")
-            val device = StringBuilder("private_key=${own.key("privatekey") ?: throw BadSetup("The setup has no PrivateKey line.")}\n")
+            // Some files have a text such as <insert_your_private_key_here>.
+            if (own["privatekey"]?.last().orEmpty().let { it.isEmpty() || '<' in it }) throw NoPrivateKey()
+            val device = StringBuilder("private_key=${own.key("privatekey")}\n")
             for ((name, setting) in EXTRA) {
                 val value = own[name]?.last()?.ifEmpty { null } ?: continue
                 device.append(setting).append('=').append(
@@ -92,7 +134,7 @@ class WgConfig private constructor(
             val allowed = ArrayList<Cidr>()
             val peers = peerKeys.map { peer ->
                 val key = peer.key("publickey") ?: throw BadSetup("A server has no PublicKey line.")
-                val networks = peer.list("allowedips").map { val (ip, prefix) = cidrParts(it); Cidr(ip, prefix) }
+                val networks = peer.list("allowedips").map { val (ip, prefix) = Cidr.parse(it); Cidr(ip, prefix) }
                 allowed += networks
                 val keepalive = peer["persistentkeepalive"]?.last()?.toIntOrNull()
                 val lines = buildString {
@@ -122,14 +164,6 @@ class WgConfig private constructor(
             return bytes.joinToString("") { "%02x".format(it) }
         }
 
-        private fun cidrParts(text: String): Pair<InetAddress, Int> {
-            val ip = numeric(text.substringBefore('/')) ?: throw BadSetup("\"$text\" is not a network address.")
-            val most = ip.address.size * 8
-            val prefix = if ('/' in text) text.substringAfter('/').toIntOrNull() else most
-            if (prefix == null || prefix !in 0..most) throw BadSetup("\"$text\" is not a network address.")
-            return ip to prefix
-        }
-
         private fun hostPort(text: String): Pair<String, Int> {
             val host = text.substringBeforeLast(':').removeSurrounding("[", "]")
             val port = text.substringAfterLast(':', "").toIntOrNull()
@@ -137,13 +171,6 @@ class WgConfig private constructor(
                 throw BadSetup("The server address \"$text\" is not valid.")
             }
             return host to port
-        }
-
-        /** Never asks a DNS server, unlike getByName with a name. */
-        private fun numeric(text: String): InetAddress? {
-            val v4 = text.split('.').let { it.size == 4 && it.all { n -> n.length in 1..3 && n.toIntOrNull() in 0..255 } }
-            val v6 = ':' in text && text.all { it in "0123456789abcdefABCDEF:." }
-            return if (v4 || v6) try { InetAddress.getByName(text) } catch (_: Exception) { null } else null
         }
 
         /** Key in the file to key in the library. */

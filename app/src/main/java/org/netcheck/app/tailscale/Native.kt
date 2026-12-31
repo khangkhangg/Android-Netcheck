@@ -21,4 +21,11 @@ internal object Native {
     external fun tunnelUpdate(settings: String)
     /** Unix seconds of the server's last answer, or 0. */
     external fun tunnelAnswered(): Long
+
+    /** Relays to another VPN library. Each read or write on [fd] is one IP packet. Takes over [fd]. */
+    external fun pipeStart(fd: Int, config: String): ByteArray
+    external fun pipeStop()
+
+    /** A new WireGuard private key, then its public key, 32 bytes each. */
+    external fun newKeys(): ByteArray?
 }

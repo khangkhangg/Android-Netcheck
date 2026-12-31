@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -29,6 +30,7 @@ var (
 	mu      sync.Mutex
 	current *node
 	client  *tunnel
+	other   *pipe
 	links   atomic.Pointer[[]netmon.Interface]
 )
 
@@ -195,4 +197,35 @@ func Java_org_netcheck_app_tailscale_Native_tunnelAnswered(*C.JNIEnv, C.jobject)
 		return 0
 	}
 	return C.jlong(client.answered())
+}
+
+//export Java_org_netcheck_app_tailscale_Native_newKeys
+func Java_org_netcheck_app_tailscale_Native_newKeys(env *C.JNIEnv, _ C.jobject) C.jbyteArray {
+	b, err := newKeys()
+	if err != nil {
+		return 0
+	}
+	return result(env, b)
+}
+
+//export Java_org_netcheck_app_tailscale_Native_pipeStart
+func Java_org_netcheck_app_tailscale_Native_pipeStart(env *C.JNIEnv, _ C.jobject, fd C.jint, config C.jstring) C.jbyteArray {
+	mu.Lock()
+	defer mu.Unlock()
+	p, err := startPipe(os.NewFile(uintptr(fd), "vpn"), []byte(text(env, config)))
+	if err != nil {
+		return started(env, nil, err)
+	}
+	other = p
+	return started(env, &p.relay, nil)
+}
+
+//export Java_org_netcheck_app_tailscale_Native_pipeStop
+func Java_org_netcheck_app_tailscale_Native_pipeStop(*C.JNIEnv, C.jobject) {
+	mu.Lock()
+	defer mu.Unlock()
+	if other != nil {
+		other.stop()
+		other = nil
+	}
 }

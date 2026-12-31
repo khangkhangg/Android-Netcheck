@@ -114,7 +114,10 @@ func checkTunnel(t *testing.T, s server, inside netip.Addr, extra string) {
 			t.Fatal("the server did not answer")
 		}
 	}
+	checkRelay(t, &phone.relay, inside)
+}
 
+func checkRelay(t *testing.T, phone *relay, inside netip.Addr) {
 	d, _ := proxy.SOCKS5("tcp", phone.tcp.Addr().String(), &proxy.Auth{User: socksUser, Password: phone.secret}, nil)
 	c, err := d.Dial("tcp", netip.AddrPortFrom(inside, 7).String())
 	if err != nil {
@@ -135,5 +138,59 @@ func checkTunnel(t *testing.T, s server, inside netip.Addr, extra string) {
 	u.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if n, err := u.Read(b); err != nil || string(b[:n]) != "ping" {
 		t.Fatalf("UDP answer %q, %v", b[:n], err)
+	}
+}
+
+func TestNewKeys(t *testing.T) {
+	b, err := newKeys()
+	if err != nil || len(b) != 64 {
+		t.Fatal(len(b), err)
+	}
+	key, err := ecdh.X25519().NewPrivateKey(b[:32])
+	if err != nil || string(key.PublicKey().Bytes()) != string(b[32:]) {
+		t.Fatal("the public key does not belong to the private key", err)
+	}
+}
+
+func TestPipe(t *testing.T) {
+	inside := netip.MustParseAddr("10.8.0.1")
+	dev, stack, err := awgstack.CreateNetTUN([]netip.Addr{inside}, nil, 1500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	echo(t, stack.ListenTCPAddrPort, stack.ListenUDPAddrPort, inside)
+	ours, theirs := net.Pipe()
+	server := &pipe{packets: theirs, dev: dev}
+	go server.receive()
+	go server.send(1500)
+	config, _ := json.Marshal(tunnelConfig{Addresses: []netip.Addr{netip.MustParseAddr("10.8.0.2")}, MTU: 1500})
+	phone, err := startPipe(ours, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer phone.stop()
+	checkRelay(t, &phone.relay, inside)
+}
+
+func TestPipeStopsAfterTheVPNEnded(t *testing.T) {
+	ours, theirs := net.Pipe()
+	config, _ := json.Marshal(tunnelConfig{Addresses: []netip.Addr{netip.MustParseAddr("10.8.0.2")}, MTU: 1500})
+	phone, err := startPipe(ours, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs.Close()
+	for range 3 {
+		u, _ := phone.dialUDP(netip.MustParseAddrPort("10.8.0.1:7"))
+		go u.Write([]byte("ping"))
+	}
+	time.Sleep(200 * time.Millisecond)
+	done := make(chan bool)
+	go func() { phone.stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop waits forever")
 	}
 }

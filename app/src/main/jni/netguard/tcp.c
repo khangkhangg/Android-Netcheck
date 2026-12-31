@@ -642,6 +642,36 @@ struct ng_session *find_tcp_session(const struct arguments *args,
     return cur;
 }
 
+// Netcheck: tells the app at once that there is no connection
+void refuse_tcp(const struct arguments *args,
+                const uint8_t *pkt, const uint8_t *payload, const uint16_t datalen) {
+    const uint8_t version = (*pkt) >> 4;
+    const struct iphdr *ip4 = (struct iphdr *) pkt;
+    const struct ip6_hdr *ip6 = (struct ip6_hdr *) pkt;
+    const struct tcphdr *tcphdr = (struct tcphdr *) payload;
+
+    struct tcp_session rst;
+    memset(&rst, 0, sizeof(struct tcp_session));
+    rst.version = version;
+    rst.local_seq = ntohl(tcphdr->ack_seq);
+    rst.remote_seq = ntohl(tcphdr->seq) + datalen + (tcphdr->fin ? 1 : 0);
+    if (tcphdr->syn)
+        rst.state = TCP_LISTEN; // write_rst counts and confirms the SYN
+
+    if (version == 4) {
+        rst.saddr.ip4 = (__be32) ip4->saddr;
+        rst.daddr.ip4 = (__be32) ip4->daddr;
+    } else {
+        memcpy(&rst.saddr.ip6, &ip6->ip6_src, 16);
+        memcpy(&rst.daddr.ip6, &ip6->ip6_dst, 16);
+    }
+
+    rst.source = tcphdr->source;
+    rst.dest = tcphdr->dest;
+
+    write_rst(args, &rst);
+}
+
 jboolean handle_tcp(const struct arguments *args,
                     const uint8_t *pkt, size_t length,
                     const uint8_t *payload,
@@ -818,24 +848,7 @@ jboolean handle_tcp(const struct arguments *args,
         } else {
             log_android(ANDROID_LOG_WARN, "%s unknown session", packet);
 
-            struct tcp_session rst;
-            memset(&rst, 0, sizeof(struct tcp_session));
-            rst.version = version;
-            rst.local_seq = ntohl(tcphdr->ack_seq);
-            rst.remote_seq = ntohl(tcphdr->seq) + datalen + (tcphdr->syn || tcphdr->fin ? 1 : 0);
-
-            if (version == 4) {
-                rst.saddr.ip4 = (__be32) ip4->saddr;
-                rst.daddr.ip4 = (__be32) ip4->daddr;
-            } else {
-                memcpy(&rst.saddr.ip6, &ip6->ip6_src, 16);
-                memcpy(&rst.daddr.ip6, &ip6->ip6_dst, 16);
-            }
-
-            rst.source = tcphdr->source;
-            rst.dest = tcphdr->dest;
-
-            write_rst(args, &rst);
+            refuse_tcp(args, pkt, payload, datalen);
             return 0;
         }
     } else {

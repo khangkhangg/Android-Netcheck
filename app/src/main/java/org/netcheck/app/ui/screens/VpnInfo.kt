@@ -2,7 +2,9 @@ package org.netcheck.app.ui.screens
 
 import android.content.Context
 import android.util.Log
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,11 +29,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.netcheck.app.core.Graph
 import org.netcheck.app.tailscale.Link
@@ -44,7 +48,8 @@ import org.netcheck.app.ui.theme.Net
 import org.netcheck.app.vpn.Place
 import org.netcheck.app.vpn.Vpn
 import org.netcheck.app.vpn.VpnState
-import org.netcheck.app.vpn.WgConfig
+import org.netcheck.app.vpn.OvpnConfig
+import org.netcheck.app.vpn.Setup
 import org.netcheck.app.vpn.lookUpPlace
 
 /** Null in a field means that the lookup failed. */
@@ -55,11 +60,12 @@ private class Places(val vpn: Place?, val direct: Place?)
 internal fun VpnInfo(name: String, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
     val prefs by Graph.settings.state.collectAsStateWithLifecycle()
     val running by Graph.engine.running.collectAsStateWithLifecycle()
     val state by Vpn.state.collectAsStateWithLifecycle()
     val link by Vpn.link.collectAsStateWithLifecycle()
-    val config by produceState<WgConfig?>(null, name) { value = withContext(Dispatchers.IO) { Vpn.load(context, name) } }
+    val config by produceState<Setup?>(null, name, link) { value = withContext(Dispatchers.IO) { Vpn.load(context, name) } }
     val on = prefs.vpn == name
     Column(Modifier.fillMaxSize().background(Net.c.bg).navigationBarsPadding()) {
         TopBar(name, true, onBack)
@@ -73,9 +79,17 @@ internal fun VpnInfo(name: String, onBack: () -> Unit) {
                 Section("This setup")
                 val server by produceState<String?>(null, setup) { value = withContext(Dispatchers.IO) { serverPlace(setup.server) } }
                 Line("VPN server", sub = listOfNotNull(setup.server, server).joinToString("\n"))
-                Line("Your address in the VPN", sub = setup.addresses.joinToString { it.hostAddress.orEmpty() })
+                Line("Your address in the VPN", sub = setup.addresses.joinToString { it.hostAddress.orEmpty() }.ifEmpty { "Known after the first connection" })
                 Line("Uses the VPN", sub = if (setup.wholeInternet) "All internet traffic" else "Only " + setup.allowed.joinToString())
                 Line("Name lookups (DNS)", sub = setup.dns.joinToString().ifEmpty { if (setup.wholeInternet) "9.9.9.9" else "Same as without the VPN" }, divider = false)
+                if (setup is OvpnConfig && (setup.asksUser || setup.asksKey)) {
+                    var asking by remember { mutableStateOf(false) }
+                    Line("Change the sign-in", sub = "Username or password of this VPN", onClick = { asking = true })
+                    if (asking) LoginDialog(setup.asksUser, setup.asksKey, { asking = false }) { user, password, key ->
+                        asking = false
+                        scope.launch(Dispatchers.IO) { Vpn.changeLogin(context, name, user, password, key) }
+                    }
+                }
             }
         }
     }
@@ -85,7 +99,7 @@ internal fun useVpn(name: String, on: Boolean) =
     Graph.settings.update { it.copy(vpn = if (on) name else "", tailscale = !on && it.tailscale) }
 
 @Composable
-private fun Location(setup: WgConfig, link: Link?) {
+private fun Location(setup: Setup, link: Link?) {
     val context = LocalContext.current
     var round by remember { mutableIntStateOf(0) }
     var places by remember { mutableStateOf<Places?>(null) }
@@ -179,6 +193,3 @@ private fun serverPlace(host: String): String? {
     val country = Graph.lists.country(ip)
     return listOfNotNull(country.takeIf { it != "??" }?.let(Graph.lists::countryName), Graph.lists.owner(ip)).joinToString().ifEmpty { null }
 }
-
-@Composable
-private fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 8.dp), Net.c.mute, style = Net.small)

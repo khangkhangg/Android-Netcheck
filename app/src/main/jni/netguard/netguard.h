@@ -494,6 +494,9 @@ int write_data(const struct arguments *args, struct tcp_session *cur,
 
 int write_fin_ack(const struct arguments *args, struct tcp_session *cur);
 
+void refuse_tcp(const struct arguments *args,
+                const uint8_t *pkt, const uint8_t *payload, const uint16_t datalen);
+
 void write_rst(const struct arguments *args, struct tcp_session *cur);
 
 void write_rst_ack(const struct arguments *args, struct tcp_session *cur);

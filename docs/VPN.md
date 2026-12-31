@@ -8,8 +8,9 @@ WireGuard is a trademark of Jason A. Donenfeld, who does not make or support Net
 
 - WireGuard servers, such as those in GL.iNet routers, and the `.conf` files of VPN services
 - AmneziaWG servers, which GL.iNet calls obfuscation
+- OpenVPN servers, with an `.ovpn` file that contains its certificates and keys
 
-OpenVPN, IKEv2, L2TP and ping are not supported.
+OpenVPN setups with a one-time code, a browser sign-in or a network bridge (tap) are not supported. IKEv2, L2TP and ping are not supported.
 
 ## How it works
 
@@ -21,3 +22,30 @@ OpenVPN, IKEv2, L2TP and ping are not supported.
 - Netcheck's own list downloads do not use the VPN.
 - Setups hold keys. They are in `no_backup/vpn`, which Android leaves out of backups and transfers.
 - `PostUp` and similar commands in a file are ignored.
+
+## OpenVPN
+
+- `ovpn/netovpn.cpp` runs the official OpenVPN 3 library, and `ovpn/build.sh` downloads and builds it.
+- The library gets one end of a socket pair instead of a VPN interface. `tailscale/pipe.go` reads the other end and gives it the same relay as WireGuard.
+- Netcheck asks for the username, the password or the password of the key when the file needs them. They are saved in the setup file, so a Netcheck backup with a password contains them.
+- The server sends the addresses, name servers and networks. Until its first answer, all traffic waits.
+- Compression and old ciphers such as BF-CBC stay off, because they are not safe.
+
+OpenVPN is a registered trademark of OpenVPN Inc., which does not make or support Netcheck.
+
+## VPN services
+
+`vpn/Services.kt` has one object for each company, and `vpn/VpnAccounts.kt` makes the web requests and saves the sign-in.
+
+| Company | Source of the sign-in steps |
+| --- | --- |
+| AirVPN | [API page](https://airvpn.org/faq/api/), with the user's API key |
+| AzireVPN | [API documentation](https://www.azirevpn.com/docs/api) |
+| Private Internet Access | [manual-connections](https://github.com/pia-foss/manual-connections), MIT, also `res/raw/pia_ca.crt` |
+| IVPN, experimental | [Android app](https://github.com/ivpn/android-app) |
+| Mullvad, experimental | [App](https://github.com/mullvad/mullvadvpn-app) and its [API](https://api.mullvad.net/app/documentation/) |
+
+- Passwords and account numbers are never saved. The sign-in token and the WireGuard key are in `no_backup/vpnaccounts`.
+- The phone creates the WireGuard key, except for AirVPN, which sends a finished setup.
+- Each connection is saved as a normal WireGuard setup, so a Netcheck backup with a password contains it.
+- Sign-out removes the phone from AzireVPN, IVPN and Mullvad accounts. Mullvad accepts this only in the first 24 hours, because its token ends then.

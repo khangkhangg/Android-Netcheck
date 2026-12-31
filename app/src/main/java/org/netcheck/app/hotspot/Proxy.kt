@@ -24,7 +24,7 @@ import org.netcheck.app.data.isLocal
 import org.netcheck.app.tailscale.Link
 import org.netcheck.app.vpn.Cidr
 import org.netcheck.app.vpn.Vpn
-import org.netcheck.app.vpn.WgConfig
+import org.netcheck.app.vpn.Setup
 import org.netcheck.app.vpn.openThrough
 
 internal const val PROXY_PORT = 8080
@@ -44,7 +44,7 @@ private val WRAPPED = listOf("64:ff9b::" to 96, "2002::" to 16)
     .map { (ip, prefix) -> Cidr(InetAddress.getByName(ip), prefix) }
 
 /** The VPN that all traffic must use. Without [setup] and [link] it is not ready, and nothing passes. */
-internal class Tunnel(val setup: WgConfig?, val link: Link?)
+internal class Tunnel(val setup: Setup?, val link: Link?)
 
 /** An HTTP proxy for the devices in [network], the phone's hotspot. */
 internal class Proxy(private val network: InterfaceAddress, private val tunnel: Tunnel?) {

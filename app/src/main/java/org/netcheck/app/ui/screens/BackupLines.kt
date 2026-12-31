@@ -142,7 +142,7 @@ private fun PasswordDialog(
 }
 
 @Composable
-private fun PasswordField(label: String, value: String, onChange: (String) -> Unit) = OutlinedTextField(
+internal fun PasswordField(label: String, value: String, onChange: (String) -> Unit) = OutlinedTextField(
     value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
 )

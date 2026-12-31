@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"net"
 	"net/netip"
@@ -99,4 +101,13 @@ func (t *tunnel) answered() (last int64) {
 		}
 	}
 	return last
+}
+
+// newKeys returns a private key and its public key, 32 bytes each.
+func newKeys() ([]byte, error) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return append(key.Bytes(), key.PublicKey().Bytes()...), nil
 }
